@@ -3,7 +3,6 @@ dist/
 uploads/*
 # Медиа паков, которые лежат в репозитории, тоже в репозитории: иначе после
 # клонирования их вопросы остаются без картинок и звука.
-!uploads/koval-*/
 !uploads/bananovaya-solyanka-23-768764/
 !uploads/memy-e712e6/
 !uploads/ymyz-a-ne-sh-bat-kazahskiy-pak-9a7d8e/
