@@ -6,6 +6,7 @@ import type { PlayerPublic, PlayerView } from '@svoyak/shared';
 import { usePlayerRoom } from '../net/useRoom.js';
 import { useWakeLock } from '../net/wakeLock.js';
 import { useClock } from '../net/useClock.js';
+import { useBuzzerReaction } from '../net/reaction.js';
 import { loadSession } from '../net/session.js';
 import { ask } from '../net/socket.js';
 import { unlockAudio } from '../net/sounds.js';
@@ -61,7 +62,14 @@ export default function Play() {
   const { view, connected, closed, toast } = usePlayerRoom();
   // Пока отвечают другие, телефон лежит без дела — экран не должен гаснуть.
   useWakeLock();
-  const clock = useClock();
+  // Часы синхронизируем и на телефоне: по ним сервер мерит пинг до игрока.
+  useClock();
+  const reaction = useBuzzerReaction(
+    view?.prompt.kind === 'buzz' &&
+      view.prompt.open &&
+      view.prompt.lockedUntil === null &&
+      !view.players.some((player) => player.isAnswering),
+  );
 
   useEffect(() => {
     if (!loadSession('player')) void navigate('/join');
@@ -138,8 +146,7 @@ export default function Play() {
 
   const buzz = (): void => {
     unlockAudio();
-    const { offset, minRtt } = clock.read();
-    void ask('player:buzz', { clientTime: Date.now(), clockOffset: offset, minRtt });
+    void ask('player:buzz', { reactionMs: reaction() });
   };
 
   return (

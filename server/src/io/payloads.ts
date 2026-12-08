@@ -57,6 +57,7 @@ export const isSettingsPatch: Field = (value) => {
  *  Record по всем событиям: новое событие без проверки не скомпилируется. */
 const PAYLOADS: Record<keyof ClientToServerEvents, Check | null> = {
   'clock:ping': shape({ t0: finite }),
+  'clock:probe': shape({ probe: id }),
 
   'room:create': shape({
     packId: optional(id),
@@ -89,7 +90,10 @@ const PAYLOADS: Record<keyof ClientToServerEvents, Check | null> = {
   'host:closeRoom': null,
   'host:finalJudge': shape({ correct: bool }),
 
-  'player:buzz': shape({ clientTime: finite, clockOffset: finite, minRtt: finite }),
+  // Реакция дольше минуты — не нажатие, а мусор.
+  'player:buzz': shape({
+    reactionMs: (value) => value === null || (finite(value) && (value as number) >= 0 && (value as number) <= 60_000),
+  }),
   'player:catTransfer': shape({ toPlayerId: id }),
   'player:modifierTarget': shape({ targetPlayerId: id }),
   'player:bid': shape({ amount: (value) => finite(value) || value === 'all-in' || value === 'pass' }),
@@ -126,4 +130,12 @@ export function checkPacket(event: unknown, args: readonly unknown[]): PacketChe
   const payload = args[0];
   if (typeof payload === 'function' || !check(payload)) return { ok: false, ack };
   return { ok: true, args: [payload, ack ?? noop] };
+}
+
+/** Проверка нагрузки события, пришедшего по WebSocket: неизвестное событие
+ *  или кривые данные — false. У событий без нагрузки данные игнорируются. */
+export function isValidPayload(event: string, payload: unknown): boolean {
+  if (!Object.hasOwn(PAYLOADS, event)) return false;
+  const check = PAYLOADS[event as keyof ClientToServerEvents];
+  return check === null || check(payload);
 }

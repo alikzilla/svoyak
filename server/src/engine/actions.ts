@@ -27,6 +27,10 @@ export type GameAction =
       /** Метка нажатия, уже приведённая к серверному времени. */
       atServerTime: number;
       receivedAt: number;
+      /** Телефон нажал до того, как увидел открытие кнопки: фальстарт. */
+      early?: boolean;
+      /** Окно сбора под пинг игроков комнаты; не меньше настройки комнаты. */
+      graceMs?: number;
     }
   | { type: 'BUZZ_WINDOW_CLOSED'; at: number }
   | { type: 'JUDGE'; verdict: 'correct' | 'wrong'; at: number }

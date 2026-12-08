@@ -23,13 +23,13 @@ Run a home quiz evening in the «Своя игра» format, with the host in ch
 **Open decision.** The owner hasn't settled what sets this apart from SIGame, Kahoot or a paper board, and future work must not claim a position for them. Strengths visible in the code, recorded as observations only:
 
 - The host sets the pace: no reading or answering timers, and the host opens the buzzer.
-- The buzzer is fair: presses carry client timestamps with latency correction, so the earliest press wins, not the fastest connection.
-- It runs offline on a LAN, with local fonts, synthesized sounds and local media.
+- The buzzer is fair: each phone measures the player's reaction from the moment its own button lit up, and the server bounds that claim by the latency it measures itself, so the fastest reaction wins, not the fastest connection.
+- It runs on Cloudflare's free tier so friends can join from anywhere, and still runs locally on a LAN with `npm run dev`. Fonts and sounds are bundled, not fetched.
 - Packs are the owner's own: an editor, JSON and SIGame `.siq` import, and evenings built from several packs.
 
 ## Operating Context
 
-- Played at home, everyone in one room. The host's laptop runs `npm run dev`, and phones on the same Wi‑Fi open the join link from a QR code. A tunnel is the fallback when the router isolates clients.
+- Played at home in one room, or remotely over a video call. The site lives on Cloudflare (Workers + Durable Objects); phones open the join link from a QR code or a six-digit code. The library and room creation sit behind a host password; players need no account.
 - The host's laptop screen may be seen by guests. Answers on it stay hidden or deliberately revealed: the cheat sheet is collapsed by default.
 - The TV is viewed from across the room, so legibility at distance outranks density.
 - Guests talk out loud. Spoken answers, banter and the host's judgement are part of the game, and the app supports them rather than replacing them.
@@ -42,8 +42,8 @@ Run a home quiz evening in the «Своя игра» format, with the host in ch
 - **TV across the room.** The board screen fits the TV viewport with no scrolling, and its text must read from a sofa.
 - **Host screen is semi-public.** Anything shown on `/host` may be seen by players. Secrets (answers, the cheat sheet) are hidden by default or clearly marked as host-only.
 - **Server is authoritative.** Each role receives a projection of the game state, so answers and other players' bets never reach a player's data.
-- **Survives reloads and restarts.** Rooms autosave. Sessions are stored per role in `localStorage` and restore after a reload.
-- **Offline-capable.** No external services at runtime: no CDN fonts, no remote sounds, no analytics.
+- **Survives reloads, dropped connections and restarts.** Rooms autosave after every action. Sessions are stored per role in `localStorage` and restore after a reload.
+- **No third-party services at runtime** beyond Cloudflare itself: no CDN fonts, no remote sounds, no analytics.
 - Game mechanics and their terms (кот в мешке, аукцион, модификаторы, финал, фальстарт, право хода) are defined in `README.md`, which is the source of truth for rules.
 
 ## Brand Commitments
@@ -53,7 +53,7 @@ Run a home quiz evening in the «Своя игра» format, with the host in ch
 
 ## Evidence on Hand
 
-- Real packs in `data/packs/`: «Алматы и Астана» and the «Коваль #1–#5» series. Their media lives in `uploads/<pack>/`.
+- One built-in pack in `data/packs/`: «Алматы и Астана». It is copied into the site's library on first launch; uploaded media lives in Cloudflare alongside each pack.
 - There are no testimonials, user counts or press, and future work must not invent any.
 
 ## Product Principles

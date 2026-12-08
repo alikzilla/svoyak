@@ -1,4 +1,5 @@
 import type { Pack, PackIssue, PackSummary } from '@svoyak/shared';
+import type { ImportEntry } from './siq/parseContent.js';
 
 async function json<T>(response: Response): Promise<T> {
   if (!response.ok) {
@@ -42,10 +43,14 @@ export const removePack = async (id: string): Promise<void> => {
   await json<{ ok: boolean }>(await fetch(`/api/packs/${id}`, { method: 'DELETE' }));
 };
 
-export const uploadMedia = async (packId: string, file: File) => {
-  const form = new FormData();
-  form.append('file', file);
-  const response = await fetch(`/api/packs/${packId}/media`, { method: 'POST', body: form });
+/** Загрузка файла для вопроса: тело запроса — сам файл, без формы. Так
+ *  Cloudflare передаёт его в хранилище потоком, не держа целиком в памяти. */
+export const uploadMedia = async (packId: string, file: Blob, type = file.type) => {
+  const response = await fetch(`/api/packs/${packId}/media`, {
+    method: 'PUT',
+    headers: { 'content-type': type || 'application/octet-stream' },
+    body: file,
+  });
   return (await json<{ media: { kind: 'image' | 'audio' | 'video'; src: string } }>(response)).media;
 };
 
@@ -62,23 +67,47 @@ export async function importPackFile(file: File): Promise<Pack> {
   return merged;
 }
 
-export interface ImportEntry {
-  level: 'info' | 'warning' | 'error';
-  message: string;
-}
+export type { ImportEntry };
 
-/** Импорт пака SIGame: сервер сам распакует архив и разложит медиа. */
-export async function importSiqFile(file: File): Promise<{ pack: Pack; report: ImportEntry[] }> {
-  const form = new FormData();
-  form.append('file', file);
-  const response = await fetch('/api/packs/import-siq', { method: 'POST', body: form });
-  const body = (await response.json()) as { pack?: Pack; report?: ImportEntry[]; error?: string };
+/** Импорт пака SIGame. Архив разбирает браузер, а на сервер уходят готовый
+ *  пак и файлы по одному: архив на сотни мегабайт целиком сервер не примет. */
+export async function importSiqFile(
+  file: File,
+  onProgress?: (done: number, total: number) => void,
+): Promise<{ pack: Pack; report: ImportEntry[] }> {
+  const { readSiq, eachMedia } = await import('./siq/readSiq.js');
+  const parsed = readSiq(new Uint8Array(await file.arrayBuffer()));
+  const fatal = parsed.report.find((entry) => entry.level === 'error');
+  if (fatal) throw new Error(fatal.message);
 
-  if (!response.ok || !body.pack) {
-    const first = body.report?.find((entry) => entry.level === 'error')?.message;
-    throw new Error(first ?? body.error ?? 'Не удалось импортировать пак');
+  const created = await createPack(parsed.pack.title || 'Пак из SIGame');
+  const uploaded = new Map<string, string>();
+  const total = parsed.files.size;
+  let done = 0;
+  onProgress?.(done, total);
+  for (const [src, siqFile] of parsed.files) {
+    try {
+      const media = await uploadMedia(created.id, new Blob([siqFile.bytes as BlobPart], { type: siqFile.type }), siqFile.type);
+      uploaded.set(src, media.src);
+    } catch (cause) {
+      parsed.report.push({
+        level: 'warning',
+        message: `Файл «${src}» не загрузился: ${cause instanceof Error ? cause.message : 'ошибка'}`,
+      });
+    }
+    done += 1;
+    onProgress?.(done, total);
   }
-  return { pack: body.pack, report: body.report ?? [] };
+
+  for (const slot of eachMedia(parsed.pack)) {
+    const media = slot.get();
+    const next = media ? uploaded.get(media.src) : undefined;
+    if (media && next) slot.set({ ...media, src: next });
+  }
+
+  const pack: Pack = { ...parsed.pack, id: created.id, createdAt: created.createdAt, source: 'siq' };
+  const saved = await savePack(pack);
+  return { pack: saved.pack, report: parsed.report };
 }
 
 export function downloadPack(pack: Pack): void {

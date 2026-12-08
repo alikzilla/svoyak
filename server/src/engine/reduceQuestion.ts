@@ -149,7 +149,8 @@ export function judge(state: RoomState, verdict: 'correct' | 'wrong', at: number
     state: {
       ...afterWrong,
       phase: 'buzzer_open',
-      buzz: { ...afterWrong.buzz, closesAt },
+      // Реакцию следующих игроков считаем от повторного открытия.
+      buzz: { ...afterWrong.buzz, openedAt: at, closesAt },
     },
     effects: [
       { type: 'sound', sound: 'wrong' },
@@ -434,8 +435,12 @@ export function onBuzz(state: RoomState, action: ActionOf<'BUZZ'>): ReduceResult
   // Нажатие до открытия кнопки: блокируем нажавшего прямо сейчас. Пока
   // блокировка идёт, лишние тычки не считаем — иначе долбёжка продлевала бы
   // наказание и сыпала уведомлениями.
-  if (state.phase === 'reading') {
-    if (!canBuzz(state, action.playerId, action.atServerTime)) return { state, effects: [] };
+  // Нажатие, сделанное до открытия, но дошедшее после (медленный интернет), —
+  // тоже фальстарт: телефон сам сообщает, что кнопка у него ещё не горела.
+  const early = state.phase === 'reading' || (state.phase === 'buzzer_open' && action.early === true);
+  if (early) {
+    const pressedAt = state.phase === 'reading' ? action.atServerTime : action.receivedAt;
+    if (!canBuzz(state, action.playerId, pressedAt)) return { state, effects: [] };
     return {
       state: {
         ...state,
@@ -443,7 +448,7 @@ export function onBuzz(state: RoomState, action: ActionOf<'BUZZ'>): ReduceResult
           ...state.buzz,
           lockedUntil: {
             ...state.buzz.lockedUntil,
-            [action.playerId]: action.atServerTime + state.settings.falseStartLockMs,
+            [action.playerId]: pressedAt + state.settings.falseStartLockMs,
           },
         },
         log: log(state, action.receivedAt, `Фальстарт: ${player.name}`),
@@ -477,14 +482,15 @@ export function onBuzz(state: RoomState, action: ActionOf<'BUZZ'>): ReduceResult
   }
 
   // Первое нажатие открывает окно сбора: победителя выбираем по метке, а не по пакету.
-  const graceClosesAt = action.atServerTime + state.settings.buzzGraceMs;
+  const graceMs = Math.max(state.settings.buzzGraceMs, action.graceMs ?? 0);
+  const graceClosesAt = action.atServerTime + graceMs;
   return {
     state: { ...state, buzz: { ...state.buzz, candidates, graceClosesAt } },
     effects: [
       {
         type: 'setTimer',
         kind: 'buzz',
-        durationMs: state.settings.buzzGraceMs,
+        durationMs: graceMs,
         onExpire: { type: 'BUZZ_WINDOW_CLOSED', at: graceClosesAt },
       },
     ],

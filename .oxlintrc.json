@@ -23,6 +23,6 @@
     "**/dist/**",
     "**/node_modules/**",
     "data/**",
-    "uploads/**"
+    ".wrangler/**"
   ]
 }

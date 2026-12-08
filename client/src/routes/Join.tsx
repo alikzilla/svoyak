@@ -89,7 +89,7 @@ export default function Join() {
               }}
               autoComplete="off"
               autoFocus={code.length === 0}
-              placeholder="1234"
+              placeholder="123456"
               className="ink-border font-pop bg-card text-ink w-full min-w-0 rounded-2xl px-4 py-4 text-center text-4xl font-black tabular-nums"
               style={{ boxShadow: '5px 5px 0 #1a1a1a' }}
             />
