@@ -37,7 +37,8 @@ describe('комната с локальными паками', () => {
     const [upload] = body.uploads!;
     expect(upload!.packId).toBe('local-1');
     expect(upload!.file).toBe('a.jpg');
-    expect(upload!.url).toMatch(/^\/api\/uploads\/tmp-[\w-]+\/a\.jpg$/);
+    // Имя в облаке своё: исходное могло бы совпасть у двух паков или не пройти в адрес.
+    expect(upload!.url).toMatch(/^\/api\/uploads\/tmp-[\w-]+\/[\w-]+\.jpg$/);
 
     const spaceId = upload!.url.split('/')[3]!;
     expect(world.tempSpaces.get(body.code)).toEqual([spaceId]);
@@ -47,7 +48,7 @@ describe('комната с локальными паками', () => {
     const sources = pack.rounds.flatMap((round) =>
       round.themes.flatMap((theme) => theme.questions.map((question) => question.media?.src).filter(Boolean)),
     );
-    expect(sources).toContain(`/uploads/${spaceId}/a.jpg`);
+    expect(sources).toContain(upload!.url.slice('/api'.length));
     // Файл, который клиент не прислал (больше 50 МБ), ведёт в «нет файла».
     expect(sources).toContain('/uploads/missing/big.mp4');
   });
@@ -108,6 +109,62 @@ describe('комната с локальными паками', () => {
     expect(themes[1]!.questions[0]!.media?.src).toBe(`${body.uploads![0]!.url.slice('/api'.length)}`);
   });
 
+  it('файл с кириллицей, пробелами и «(2)» получает адрес заливки', async () => {
+    const world = new World();
+    const pack = localPack('local-1');
+    const original = 'Кот в мешке (2).jpg';
+    pack.rounds[0]!.themes[0]!.questions[0]!.media = { kind: 'image', src: `media/${original}` };
+    const { status, body } = await createRoom(world, {
+      packId: 'local-1',
+      localPacks: [pack],
+      localMedia: [{ packId: 'local-1', file: original, bytes: 1000 }],
+    });
+    expect(status).toBe(201);
+    expect(body.uploads).toHaveLength(1);
+    const [upload] = body.uploads!;
+    expect(upload!.file).toBe(original);
+    expect(upload!.url).toMatch(/^\/api\/uploads\/tmp-[\w-]+\/[\w-]+\.jpg$/);
+    const src = world.room(body.code)!.pack.rounds[0]!.themes[0]!.questions[0]!.media?.src;
+    expect(src).toBe(upload!.url.slice('/api'.length));
+    // Адрес сервера проходит в заливку как есть.
+    const put = await world.fetch(`http://svoyak.test${upload!.url}`, {
+      method: 'PUT',
+      headers: { 'content-type': 'image/jpeg' },
+      body: new Uint8Array([1, 2, 3]),
+    });
+    expect(put.status).toBe(201);
+  });
+
+  it('одинаковые имена в двух локальных паках не затирают друг друга', async () => {
+    const world = new World();
+    const first = localPack('local-a');
+    const second = localPack('local-b');
+    second.rounds[0]!.themes[2]!.questions[0]!.media = { kind: 'image', src: 'media/a.jpg' };
+    const { status, body } = await createRoom(world, {
+      recipe: {
+        rounds: [
+          [
+            { packId: 'local-a', themeId: first.rounds[0]!.themes[0]!.id },
+            { packId: 'local-b', themeId: second.rounds[0]!.themes[2]!.id },
+          ],
+        ],
+        final: [{ packId: 'local-b', themeId: second.final.themes[0]!.id }],
+      },
+      localPacks: [first, second],
+      localMedia: [
+        { packId: 'local-a', file: 'a.jpg', bytes: 1000 },
+        { packId: 'local-b', file: 'a.jpg', bytes: 1000 },
+      ],
+    });
+    expect(status).toBe(201);
+    const urls = new Map(body.uploads!.map((target) => [target.packId, target.url]));
+    expect(urls.size).toBe(2);
+    expect(urls.get('local-a')).not.toBe(urls.get('local-b'));
+    const themes = world.room(body.code)!.pack.rounds[0]!.themes;
+    expect(themes[0]!.questions[0]!.media?.src).toBe(urls.get('local-a')!.slice('/api'.length));
+    expect(themes[1]!.questions[0]!.media?.src).toBe(urls.get('local-b')!.slice('/api'.length));
+  });
+
   it('отвергает кривые локальные паки и слишком большие файлы', async () => {
     const world = new World();
     const tooBig = await createRoom(world, {
@@ -122,7 +179,7 @@ describe('комната с локальными паками', () => {
 });
 
 describe('заливка во временное пространство', () => {
-  const setup = async (): Promise<{ world: World; url: string; spaceId: string }> => {
+  const setup = async (): Promise<{ world: World; url: string; spaceId: string; name: string }> => {
     const world = new World();
     const { body } = await createRoom(world, {
       packId: 'local-1',
@@ -130,7 +187,7 @@ describe('заливка во временное пространство', () =
       localMedia: [{ packId: 'local-1', file: 'a.jpg', bytes: 3 }],
     });
     const url = body.uploads![0]!.url;
-    return { world, url, spaceId: url.split('/')[3]! };
+    return { world, url, spaceId: url.split('/')[3]!, name: url.split('/')[4]! };
   };
 
   const put = (world: World, path: string, type = 'image/jpeg'): Promise<Response> =>
@@ -141,14 +198,14 @@ describe('заливка во временное пространство', () =
     });
 
   it('принимает файл, учитывает байты и отдаёт список залитого', async () => {
-    const { world, url, spaceId } = await setup();
+    const { world, url, spaceId, name } = await setup();
     const response = await put(world, url);
     expect(response.status).toBe(201);
-    expect(world.mediaPut.get(`${spaceId}/a.jpg`)).toBe('image/jpeg');
+    expect(world.mediaPut.get(`${spaceId}/${name}`)).toBe('image/jpeg');
 
     const list = await world.fetch(`http://svoyak.test/api/uploads/${spaceId}`);
     expect(list.status).toBe(200);
-    expect(await list.json()).toEqual({ files: ['a.jpg'] });
+    expect(await list.json()).toEqual({ files: [name] });
   });
 
   it('повторная заливка того же файла не удваивает занятое место', async () => {

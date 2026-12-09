@@ -21,7 +21,7 @@ import { GAME_LIMITS, MAX_MEDIA_BYTES, MEDIA_TYPES, MODIFIER_KINDS, validatePack
 import { planModifierCells } from '../engine/modifiers.js';
 import { isValidPayload } from '../io/payloads.js';
 import { makeBlankPack } from '../packs/blank.js';
-import { placementKey, planSpaces, rewriteLocalPacks } from '../rooms/localMedia.js';
+import { isLocalFileName, placeUploads, placementKey, planSpaces, rewriteLocalPacks } from '../rooms/localMedia.js';
 import { isSafeId, type GameSetup, type SetupRequest } from '../library/Library.js';
 import { checkPassword, isHost, loginCookie, logoutCookie } from './auth.js';
 
@@ -98,7 +98,7 @@ export interface ApiContext {
 const MAX_TITLE = 80;
 const megabytes = (bytes: number): number => Math.ceil(bytes / 1024 / 1024);
 
-/** Имя файла во временном пространстве — как в папке `media/` локального пака. */
+/** Имя файла во временном пространстве: его выдаёт сервер при создании комнаты. */
 const UPLOAD_NAME = /^[\w.-]{1,120}$/;
 
 export const mediaTypeFor = (fileName: string): string => {
@@ -241,14 +241,15 @@ export async function handleApi(request: Request, ctx: ApiContext): Promise<Resp
   return error(404, 'Нет такого адреса');
 }
 
-/** Файлы, которые реально можно залить: из присланных паков, с допустимым
- *  именем, без повторов. Остальные останутся ссылками на «нет файла». */
+/** Файлы, которые реально можно залить: из присланных паков, с именем одним
+ *  безопасным сегментом, без повторов пары (пак, файл). Остальные останутся
+ *  ссылками на «нет файла». */
 function uploadableMedia(packs: Pack[], files: LocalMediaFile[]): LocalMediaFile[] {
   const packIds = new Set(packs.map((pack) => pack.id));
   const seen = new Set<string>();
   return files.filter((file) => {
     const key = placementKey(file.packId, file.file);
-    if (!packIds.has(file.packId) || !UPLOAD_NAME.test(file.file) || seen.has(key)) return false;
+    if (!packIds.has(file.packId) || !isLocalFileName(file.file) || seen.has(key)) return false;
     seen.add(key);
     return true;
   });
@@ -266,6 +267,7 @@ async function createRoom(request: Request, ctx: ApiContext, origin: string): Pr
   const local = payload.localPacks;
 
   let spaces: ReturnType<typeof planSpaces> = [];
+  let uploads: UploadTarget[] = [];
   let extra: Pack[] = [];
   if (local) {
     const files = uploadableMedia(local, payload.localMedia ?? []);
@@ -275,10 +277,9 @@ async function createRoom(request: Request, ctx: ApiContext, origin: string): Pr
       return error(413, `Для игры нужно ${megabytes(total)} МБ в облаке, свободно ${megabytes(Math.max(0, budgetBytes - usedBytes))} МБ`);
     }
     spaces = planSpaces(files, () => `tmp-${crypto.randomUUID()}`);
-    const placement = new Map(
-      spaces.flatMap((space) => space.files.map((file) => [placementKey(file.packId, file.file), space.spaceId] as const)),
-    );
-    extra = rewriteLocalPacks(local, placement);
+    const placed = placeUploads(spaces, () => crypto.randomUUID());
+    uploads = placed.uploads;
+    extra = rewriteLocalPacks(local, placed.placement);
   }
 
   const setup = await library.resolveSetup(
@@ -309,11 +310,7 @@ async function createRoom(request: Request, ctx: ApiContext, origin: string): Pr
     for (const spaceId of tempSpaces) await library.releaseSpace(spaceId);
     throw cause;
   }
-  if (!local) return json(201, created);
-  const uploads: UploadTarget[] = spaces.flatMap((space) =>
-    space.files.map((file) => ({ packId: file.packId, file: file.file, url: `/api/uploads/${space.spaceId}/${file.file}` })),
-  );
-  return json(201, { ...created, uploads });
+  return json(201, local ? { ...created, uploads } : created);
 }
 
 /** Заливка медиа локальных паков во временные пространства комнаты. */

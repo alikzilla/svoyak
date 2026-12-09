@@ -48,7 +48,7 @@ export interface SetRecipePayload {
 export interface UploadTarget {
   packId: string;
   file: string;
-  /** `/api/uploads/<spaceId>/<file>`. */
+  /** `/api/uploads/<spaceId>/<имя>`: имя в облаке выдаёт сервер, исходное — в `file`. */
   url: string;
 }
 

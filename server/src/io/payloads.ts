@@ -53,7 +53,8 @@ const localPack: Field = (value) =>
 const localMediaFile: Field = (value) =>
   isObject(value) &&
   id(value['packId']) &&
-  id(value['file']) &&
+  // Имя проверяет сервер: неподходящее не рушит комнату, а станет «нет файла».
+  text(MAX_TEXT)(value['file']) &&
   typeof value['bytes'] === 'number' &&
   Number.isInteger(value['bytes']) &&
   value['bytes'] >= 0 &&
