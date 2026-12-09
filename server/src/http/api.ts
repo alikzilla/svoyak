@@ -47,6 +47,9 @@ export interface LibraryPort {
   storageUsage(): Awaitable<StorageUsage>;
   /** Записать залитые в пространство байты. */
   recordMedia(spaceId: string, bytes: number): Awaitable<void>;
+  /** Записать байты во временное пространство, только если оно ещё живо.
+   *  false — комната его уже стёрла. */
+  recordTempMedia(spaceId: string, bytes: number): Awaitable<boolean>;
   /** Вернуть место пространства (пака или временного). */
   releaseSpace(spaceId: string): Awaitable<void>;
   spaceKind(spaceId: string): Awaitable<'pack' | 'temp' | null>;
@@ -56,8 +59,14 @@ export interface LibraryPort {
 }
 
 export interface MediaPort {
-  /** Сохранить файл пака, вернуть записанные байты. */
-  put(packId: string, fileName: string, type: string, body: ReadableStream<Uint8Array>): Promise<number>;
+  /** Сохранить файл пака. `bytes` — записано, `previousBytes` — сколько
+   *  весил файл с тем же именем, который запись заменила (0, если его не было). */
+  put(
+    packId: string,
+    fileName: string,
+    type: string,
+    body: ReadableStream<Uint8Array>,
+  ): Promise<{ bytes: number; previousBytes: number }>;
   /** Сколько байт лежит в пространстве. */
   totalBytes(spaceId: string): Promise<number>;
   /** Имена файлов пространства. */
@@ -358,14 +367,20 @@ async function uploadsRoute(
     return error(413, `Файл больше ${MAX_MEDIA_BYTES / 1024 / 1024} МБ`);
   }
   if (!request.body) return error(400, 'Файл не получен');
-  let written: number;
+  let written: { bytes: number; previousBytes: number };
   try {
     written = await ctx.media.put(spaceId, fileName, type, request.body);
   } catch (cause) {
     return error(413, cause instanceof Error ? cause.message : 'Файл не принят');
   }
-  await library.recordMedia(spaceId, written);
-  return json(201, { src: `/uploads/${spaceId}/${fileName}`, bytes: written });
+  // Повторная заливка того же файла (докачка) заменяет его: считаем разницу.
+  // Комнату могли закрыть, пока файл шёл, — тогда пространство не воскрешаем,
+  // а дописанное стираем.
+  if (!(await library.recordTempMedia(spaceId, written.bytes - written.previousBytes))) {
+    await ctx.media.deleteAll(spaceId);
+    return error(410, 'Комната уже закрыта');
+  }
+  return json(201, { src: `/uploads/${spaceId}/${fileName}`, bytes: written.bytes });
 }
 
 async function packsRoute(
@@ -425,7 +440,7 @@ async function packsRoute(
     const fileName = `${crypto.randomUUID()}${info.extension}`;
     let written: number;
     try {
-      written = await ctx.media.put(id, fileName, type, request.body);
+      written = (await ctx.media.put(id, fileName, type, request.body)).bytes;
     } catch (cause) {
       return error(413, cause instanceof Error ? cause.message : 'Файл не принят');
     }

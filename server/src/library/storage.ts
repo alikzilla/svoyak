@@ -29,6 +29,15 @@ export class StorageLedger {
     this.store.put('spaces', spaceId, { ...space, kind, bytes: space.bytes + bytes });
   }
 
+  /** Байты во временное пространство — только пока оно живо. false — комната
+   *  уже стёрла пространство: запись не должна воскресить его как пак. */
+  addTemp(spaceId: string, bytes: number): boolean {
+    const space = this.get(spaceId);
+    if (space?.kind !== 'temp') return false;
+    this.store.put('spaces', spaceId, { ...space, bytes: Math.max(0, space.bytes + bytes) });
+    return true;
+  }
+
   /** Занять место под временное пространство заранее. */
   reserve(spaceId: string, bytes: number): void {
     const space = this.get(spaceId);

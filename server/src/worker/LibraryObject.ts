@@ -49,6 +49,11 @@ export class LibraryObject extends DurableObject<Env> {
     this.library.recordMedia(spaceId, bytes);
   }
 
+  async recordTempMedia(spaceId: string, bytes: number) {
+    await this.backfill();
+    return this.library.recordTempMedia(spaceId, bytes);
+  }
+
   releaseSpace(spaceId: string) {
     this.library.releaseSpace(spaceId);
   }

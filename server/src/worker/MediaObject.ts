@@ -95,8 +95,8 @@ export class MediaObject extends DurableObject<Env> {
       .toArray()[0]?.value;
     if (!spaceId) return;
     const library = libraryOf(this.env);
-    // Подстраховка: облачный пак с похожим именем не трогаем.
-    if ((await library.spaceKind(spaceId)) === 'pack') return;
+    // Подстраховка: облачный пак с таким же именем не трогаем.
+    if ((await library.getPack(spaceId)) !== null) return;
     await this.deleteAll();
     await library.releaseSpace(spaceId);
   }
@@ -162,9 +162,12 @@ export class MediaObject extends DurableObject<Env> {
       return new Response(cause instanceof Error ? cause.message : 'Файл не принят', { status: 413 });
     }
 
+    // Прежний размер — в одном синхронном шаге с заменой: между ними другая запись не вклинится.
+    const previous =
+      this.sql.exec<{ size: number }>('SELECT size FROM files WHERE name = ?', name).toArray()[0]?.size ?? 0;
     this.sql.exec('INSERT OR REPLACE INTO files (name, type, size, chunks) VALUES (?, ?, ?, ?)', name, type, size, index);
     await this.armSelfDestruct(request.headers.get('x-space-id'));
-    return new Response(String(size), { status: 201 });
+    return new Response(String(size), { status: 201, headers: { 'x-previous-bytes': String(previous) } });
   }
 
   private serve(name: string, request: Request): Response {

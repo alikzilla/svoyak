@@ -175,6 +175,11 @@ export class Library {
     this.ledger.add(spaceId, bytes, this.ledger.kindOf(spaceId) ?? 'pack');
   }
 
+  /** Байты во временное пространство; false — его уже нет. */
+  recordTempMedia(spaceId: string, bytes: number): boolean {
+    return this.ledger.addTemp(spaceId, bytes);
+  }
+
   releaseSpace(spaceId: string): void {
     this.ledger.release(spaceId);
   }

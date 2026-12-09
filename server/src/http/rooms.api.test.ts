@@ -151,6 +151,49 @@ describe('заливка во временное пространство', () =
     expect(await list.json()).toEqual({ files: ['a.jpg'] });
   });
 
+  it('повторная заливка того же файла не удваивает занятое место', async () => {
+    const { world, url } = await setup();
+    // Резерв меньше залитого: иначе занятое считалось бы по резерву.
+    const big = (path: string): Promise<Response> =>
+      world.fetch(`http://svoyak.test${path}`, {
+        method: 'PUT',
+        headers: { 'content-type': 'image/jpeg' },
+        body: new Uint8Array(1000),
+      });
+    expect((await big(url)).status).toBe(201);
+    const once = world.library.storageUsage().usedBytes;
+    expect(once).toBe(1000);
+    expect((await big(url)).status).toBe(201);
+    expect(world.library.storageUsage().usedBytes).toBe(once);
+  });
+
+  it('если комнату закрыли посреди заливки, пространство не воскресает', async () => {
+    const { world, url, spaceId } = await setup();
+    const base = world.context();
+    const context = {
+      ...base,
+      media: {
+        ...base.media,
+        // Ведущий закрыл комнату, пока файл ещё шёл: комната стёрла пространство.
+        put: async (...args: Parameters<typeof base.media.put>) => {
+          const result = await base.media.put(...args);
+          await base.media.deleteAll(spaceId);
+          world.library.releaseSpace(spaceId);
+          return result;
+        },
+      },
+    };
+    const request = new Request(`http://svoyak.test${url}`, {
+      method: 'PUT',
+      headers: { 'content-type': 'image/jpeg' },
+      body: new Uint8Array([1, 2, 3]),
+    });
+    const response = await handleApi(request, context);
+    expect(response?.status).toBe(410);
+    expect(world.store.get('spaces', spaceId)).toBeNull();
+    expect(world.mediaDeleted.filter((id) => id === spaceId)).toHaveLength(2);
+  });
+
   it('в пространство, которое не временное, не пишет', async () => {
     const { world } = await setup();
     world.library.recordMedia('cloud-pack', 10);

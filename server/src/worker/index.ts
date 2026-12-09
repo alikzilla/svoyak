@@ -24,7 +24,7 @@ function apiContext(env: Env): ApiContext {
         });
         const text = await response.text();
         if (!response.ok) throw new Error(text);
-        return Number(text) || 0;
+        return { bytes: Number(text) || 0, previousBytes: Number(response.headers.get('x-previous-bytes')) || 0 };
       },
       async totalBytes(spaceId) {
         return mediaOf(env, spaceId).totalBytes();

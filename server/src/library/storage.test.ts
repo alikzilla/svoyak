@@ -16,6 +16,19 @@ describe('StorageLedger', () => {
     expect(ledger.kindOf('нет')).toBeNull();
   });
 
+  it('addTemp пишет только в живое временное пространство', () => {
+    const ledger = new StorageLedger(new MemoryStore());
+    ledger.reserve('tmp-a', 10);
+    expect(ledger.addTemp('tmp-a', 400)).toBe(true);
+    expect(ledger.usage().usedBytes).toBe(400);
+    ledger.release('tmp-a');
+    expect(ledger.addTemp('tmp-a', 400)).toBe(false);
+    expect(ledger.has('tmp-a')).toBe(false);
+    ledger.add('pack-a', 5, 'pack');
+    expect(ledger.addTemp('pack-a', 400)).toBe(false);
+    expect(ledger.usage().usedBytes).toBe(5);
+  });
+
   it('release освобождает место', () => {
     const ledger = new StorageLedger(new MemoryStore());
     ledger.add('p', 500, 'pack');

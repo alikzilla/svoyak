@@ -188,6 +188,8 @@ export class World {
   readonly mediaDeleted: string[] = [];
   /** Загруженные файлы: `пак/имя` → тип. */
   readonly mediaPut = new Map<string, string>();
+  /** Размеры загруженных файлов: `пак/имя` → байты. */
+  readonly mediaSizes = new Map<string, number>();
   /** Временные пространства, отданные комнате: код → пространства. */
   readonly tempSpaces = new Map<string, string[]>();
   private readonly rooms = new Map<string, RoomSlot>();
@@ -259,8 +261,11 @@ export class World {
       media: {
         put: async (packId, fileName, type, body) => {
           const size = (await new Response(body).arrayBuffer()).byteLength;
-          this.mediaPut.set(`${packId}/${fileName}`, type);
-          return size;
+          const key = `${packId}/${fileName}`;
+          const previousBytes = this.mediaSizes.get(key) ?? 0;
+          this.mediaPut.set(key, type);
+          this.mediaSizes.set(key, size);
+          return { bytes: size, previousBytes };
         },
         totalBytes: async () => 0,
         list: async (spaceId) =>
@@ -269,6 +274,11 @@ export class World {
             .map((key) => key.slice(spaceId.length + 1)),
         deleteAll: async (packId) => {
           this.mediaDeleted.push(packId);
+          for (const key of this.mediaPut.keys()) {
+            if (!key.startsWith(`${packId}/`)) continue;
+            this.mediaPut.delete(key);
+            this.mediaSizes.delete(key);
+          }
         },
       },
       rooms: {
