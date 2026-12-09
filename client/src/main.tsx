@@ -35,6 +35,7 @@ const router = createBrowserRouter([
       { path: '/play', element: page(<Play />) },
       { path: '/board', element: page(<Board />) },
       { path: '/editor', element: hostPage(<Editor />) },
+      { path: '/editor/local/:folder', element: hostPage(<Editor />) },
       { path: '/editor/:packId', element: hostPage(<Editor />) },
       { path: '/games', element: hostPage(<Games />) },
       { path: '/style', element: page(<Style />) },

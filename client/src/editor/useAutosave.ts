@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Pack, PackIssue } from '@svoyak/shared';
-import { savePack } from './api.js';
 
 export type SaveState = 'idle' | 'saving' | 'saved' | 'error';
 
 const DEBOUNCE_MS = 800;
 
-/** Автосохранение пака: правки летят на сервер сами, состояние всегда видно на экране. */
-export function useAutosave(pack: Pack | null): {
+/** Автосохранение пака: правки уходят в хранилище сами (облако или папка на диске),
+ *  состояние всегда видно на экране. */
+export function useAutosave(
+  pack: Pack | null,
+  save: (pack: Pack) => Promise<{ issues: PackIssue[] }>,
+): {
   state: SaveState;
   issues: PackIssue[];
   error: string | null;
@@ -19,14 +22,17 @@ export function useAutosave(pack: Pack | null): {
   const timer = useRef<number | null>(null);
   const latest = useRef<Pack | null>(pack);
   const firstRun = useRef(true);
+  const saveRef = useRef(save);
 
   latest.current = pack;
+  saveRef.current = save;
 
   const flush = (): void => {
     const current = latest.current;
     if (!current) return;
+    timer.current = null;
     setState('saving');
-    void savePack(current)
+    void saveRef.current(current)
       .then((result) => {
         setIssues(result.issues);
         setError(null);
@@ -47,10 +53,17 @@ export function useAutosave(pack: Pack | null): {
     }
     if (timer.current !== null) clearTimeout(timer.current);
     timer.current = window.setTimeout(flush, DEBOUNCE_MS);
-    return () => {
-      if (timer.current !== null) clearTimeout(timer.current);
-    };
   }, [pack]);
+
+  // Ушли со страницы раньше, чем истекла пауза, — правку не теряем.
+  useEffect(
+    () => () => {
+      if (timer.current === null) return;
+      clearTimeout(timer.current);
+      flush();
+    },
+    [],
+  );
 
   return { state, issues, error, saveNow: flush };
 }
