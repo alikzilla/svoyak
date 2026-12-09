@@ -1,0 +1,16 @@
+import { describe, expect, it } from 'vitest';
+import { folderNameFor } from './folderName';
+
+describe('folderNameFor', () => {
+  it('чистит запрещённые символы и разводит одинаковые названия', () => {
+    expect(folderNameFor('Кино: 90/е?', new Set())).toBe('Кино- 90-е-');
+    expect(folderNameFor('Коваль', new Set(['Коваль']))).toBe('Коваль (2)');
+    expect(folderNameFor('Коваль', new Set(['Коваль', 'Коваль (2)']))).toBe('Коваль (3)');
+  });
+
+  it('пустое название — «Пак», длинное обрезается до 80 символов', () => {
+    expect(folderNameFor('   ', new Set())).toBe('Пак');
+    expect(folderNameFor('..', new Set())).toBe('Пак');
+    expect(folderNameFor('я'.repeat(200), new Set())).toHaveLength(80);
+  });
+});

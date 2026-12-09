@@ -8,7 +8,6 @@ import type {
   HistoryResponse,
   LocalMediaFile,
   Media,
-  MediaKind,
   ModifierKind,
   ModifierPlan,
   Pack,
@@ -18,7 +17,7 @@ import type {
   StorageUsage,
   UploadTarget,
 } from '@svoyak/shared';
-import { GAME_LIMITS, MAX_MEDIA_BYTES, MODIFIER_KINDS, validatePack } from '@svoyak/shared';
+import { GAME_LIMITS, MAX_MEDIA_BYTES, MEDIA_TYPES, MODIFIER_KINDS, validatePack } from '@svoyak/shared';
 import { planModifierCells } from '../engine/modifiers.js';
 import { isValidPayload } from '../io/payloads.js';
 import { makeBlankPack } from '../packs/blank.js';
@@ -101,21 +100,6 @@ const megabytes = (bytes: number): number => Math.ceil(bytes / 1024 / 1024);
 
 /** Имя файла во временном пространстве — как в папке `media/` локального пака. */
 const UPLOAD_NAME = /^[\w.-]{1,120}$/;
-
-const MEDIA_TYPES: Record<string, { kind: MediaKind; extension: string }> = {
-  'image/jpeg': { kind: 'image', extension: '.jpg' },
-  'image/png': { kind: 'image', extension: '.png' },
-  'image/gif': { kind: 'image', extension: '.gif' },
-  'image/webp': { kind: 'image', extension: '.webp' },
-  'image/svg+xml': { kind: 'image', extension: '.svg' },
-  'audio/mpeg': { kind: 'audio', extension: '.mp3' },
-  'audio/ogg': { kind: 'audio', extension: '.ogg' },
-  'audio/wav': { kind: 'audio', extension: '.wav' },
-  'audio/x-wav': { kind: 'audio', extension: '.wav' },
-  'audio/mp4': { kind: 'audio', extension: '.m4a' },
-  'video/mp4': { kind: 'video', extension: '.mp4' },
-  'video/webm': { kind: 'video', extension: '.webm' },
-};
 
 export const mediaTypeFor = (fileName: string): string => {
   const extension = fileName.slice(fileName.lastIndexOf('.')).toLowerCase();
