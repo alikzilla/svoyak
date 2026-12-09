@@ -259,3 +259,49 @@ describe('общий экран: заставка «Темы игры»', () => 
     expect(projectForBoard(stateWithQuestion(), JOIN_URL).gameThemes).toEqual([]);
   });
 });
+
+describe('шпаргалка: медиа вопросов', () => {
+  const POSTER = '/uploads/space1/poster.png';
+  const THEME = '/uploads/space1/theme.mp3';
+
+  /** Вопрос «Кино за 100» с картинкой, а в ответе — со звуком. */
+  function withMedia(): RoomState {
+    const state = stateWithQuestion();
+    return {
+      ...state,
+      pack: {
+        ...state.pack,
+        rounds: state.pack.rounds.map((round) => ({
+          ...round,
+          themes: round.themes.map((theme) => ({
+            ...theme,
+            questions: theme.questions.map((question) =>
+              question.id === 'r1-kino-q1'
+                ? {
+                    ...question,
+                    media: { kind: 'image' as const, src: POSTER },
+                    answerMedia: { kind: 'audio' as const, src: THEME },
+                  }
+                : question,
+            ),
+          })),
+        })),
+      },
+    };
+  }
+
+  it('у ведущего хранит src медиа вопроса и ответа', () => {
+    const questions = projectForHost(withMedia(), JOIN_URL).cheatSheet.flatMap((theme) => theme.questions);
+    expect(questions.find((question) => question.questionId === 'r1-kino-q1')?.mediaSrcs).toEqual([POSTER, THEME]);
+  });
+
+  it('у вопроса без медиа поля нет', () => {
+    const questions = projectForHost(withMedia(), JOIN_URL).cheatSheet.flatMap((theme) => theme.questions);
+    expect(questions.find((question) => question.questionId === 'r1-kino-q2')).not.toHaveProperty('mediaSrcs');
+  });
+
+  it('игрокам и общему экрану не уходит', () => {
+    expect(JSON.stringify(projectForPlayer(withMedia(), 'p1'))).not.toContain('mediaSrcs');
+    expect(JSON.stringify(projectForBoard(withMedia(), JOIN_URL))).not.toContain('mediaSrcs');
+  });
+});

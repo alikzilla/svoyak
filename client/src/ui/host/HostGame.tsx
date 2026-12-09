@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import {
   ArrowRight,
   Check,
@@ -28,6 +28,8 @@ import { FinalHost } from './FinalHost.js';
 import { HostBoard } from './HostBoard.js';
 import { Ticket } from './Ticket.js';
 import { useHostHotkeys } from './hotkeys.js';
+import { mediaProblem, type MediaProblem } from '../../local/mediaProblem.js';
+import { useFailedMedia, usePendingMedia } from '../../local/useUploads.js';
 
 interface HostGameProps {
   view: HostView;
@@ -47,6 +49,19 @@ const nameOf = (view: HostView, id: string | null): string =>
  */
 export function HostGame({ view, connected }: HostGameProps) {
   useHostHotkeys(view, send);
+
+  const pending = usePendingMedia();
+  const failed = useFailedMedia();
+  const problems = useMemo(() => {
+    const found = new Map<string, MediaProblem>();
+    for (const theme of view.cheatSheet) {
+      for (const question of theme.questions) {
+        const problem = mediaProblem(question.mediaSrcs, pending, failed);
+        if (problem) found.set(question.questionId, problem);
+      }
+    }
+    return found;
+  }, [view.cheatSheet, pending, failed]);
 
   const canPick = view.phase === 'picking';
   const intro = view.phase === 'game_intro' || view.phase === 'round_intro';
@@ -196,6 +211,7 @@ export function HostGame({ view, connected }: HostGameProps) {
                   <HostBoard
                     board={view.board}
                     currentId={view.question?.questionId ?? null}
+                    problems={problems}
                     {...(canPick
                       ? {
                           onPick: (themeId: string, questionId: string) =>
@@ -263,7 +279,9 @@ function KeysHelp() {
       <div id="host-keys" popover="auto" className="ws-popover w-[22rem] max-w-[calc(100vw-2rem)]">
         <div className="border-ws-line border-b px-5 py-3.5">
           <h2 className="font-semibold">Горячие клавиши</h2>
-          <p className="text-ws-soft text-sm">Работают в любой раскладке, пока курсор не в поле ввода.</p>
+          <p className="text-ws-soft text-sm">
+            Работают в любой раскладке, пока курсор не в поле ввода.
+          </p>
         </div>
         <dl className="grid gap-2.5 px-5 py-4">
           {rows.map(([keys, label]) => (
@@ -306,10 +324,14 @@ function Stage({ view }: { view: HostView }) {
           )}
         </div>
         <div className="grid gap-1">
-          <h2 className="text-[1.5rem] leading-tight font-semibold">{MODIFIER_TITLES[view.modifier.kind]}</h2>
+          <h2 className="text-[1.5rem] leading-tight font-semibold">
+            {MODIFIER_TITLES[view.modifier.kind]}
+          </h2>
           <p className="text-ws-soft">
-            {applies ? MODIFIER_HINTS[view.modifier.kind] : 'Не сработало — в комнате больше никого нет.'} ·{' '}
-            <span className="text-ws-fg font-medium">{nameOf(view, view.modifier.playerId)}</span>
+            {applies
+              ? MODIFIER_HINTS[view.modifier.kind]
+              : 'Не сработало — в комнате больше никого нет.'}{' '}
+            · <span className="text-ws-fg font-medium">{nameOf(view, view.modifier.playerId)}</span>
           </p>
           {view.modifier.kind === 'swap' && view.modifier.targetPlayerId === null && applies && (
             <p className="text-ws-soft text-sm">Ждём, пока игрок выберет соперника на телефоне.</p>
@@ -364,7 +386,9 @@ function Stage({ view }: { view: HostView }) {
         </div>
         <div className="grid gap-1">
           <h2 className="text-[1.5rem] leading-tight font-semibold">
-            {view.phase === 'game_intro' ? 'На общем экране — темы игры' : `${view.roundTitle}: темы раунда`}
+            {view.phase === 'game_intro'
+              ? 'На общем экране — темы игры'
+              : `${view.roundTitle}: темы раунда`}
           </h2>
           <p className="text-ws-soft">Табло откроется само, когда заставка закончится.</p>
         </div>
@@ -478,7 +502,9 @@ function QuestionControls({ view }: { view: HostView }) {
         {phase === 'announce' && (
           <PrimaryNext label="Сразу к вопросу" onClick={() => send('host:continue')} />
         )}
-        {phase === 'reading' && <PrimaryNext label="Открыть кнопку" onClick={() => send('host:openBuzzer')} />}
+        {phase === 'reading' && (
+          <PrimaryNext label="Открыть кнопку" onClick={() => send('host:openBuzzer')} />
+        )}
         {judging && (
           <>
             <button
@@ -502,12 +528,18 @@ function QuestionControls({ view }: { view: HostView }) {
           </>
         )}
         {phase === 'buzzer_open' && (
-          <button type="button" onClick={() => send('host:extendTime')} className="ws-btn ws-btn-lg">
+          <button
+            type="button"
+            onClick={() => send('host:extendTime')}
+            className="ws-btn ws-btn-lg"
+          >
             <Clock aria-hidden />
             Ещё время
           </button>
         )}
-        {phase === 'answer_reveal' && <PrimaryNext label="Дальше" onClick={() => send('host:continue')} />}
+        {phase === 'answer_reveal' && (
+          <PrimaryNext label="Дальше" onClick={() => send('host:continue')} />
+        )}
 
         {phase !== 'answer_reveal' && (
           <span className="flex flex-wrap gap-1 sm:ml-auto">
@@ -550,7 +582,15 @@ function PrimaryNext({ label, onClick }: { label: string; onClick: () => void })
   );
 }
 
-function PlayerAvatar({ view, player, size }: { view: HostView; player: PlayerPublic; size: number }) {
+function PlayerAvatar({
+  view,
+  player,
+  size,
+}: {
+  view: HostView;
+  player: PlayerPublic;
+  size: number;
+}) {
   const index = view.players.findIndex((candidate) => candidate.id === player.id);
   return (
     <Avatar
@@ -566,8 +606,8 @@ function SpecialNote({ view, kind }: { view: HostView; kind: 'cat' | 'auction' }
   if (kind === 'cat' && view.cat) {
     return (
       <p className="bg-ws-sunken rounded-lg px-3.5 py-2.5 text-sm">
-        <span className="font-semibold">Кот в мешке</span> · тема «{view.cat.theme || 'не задана'}» за{' '}
-        <span className="num font-semibold">{view.cat.price}</span>
+        <span className="font-semibold">Кот в мешке</span> · тема «{view.cat.theme || 'не задана'}»
+        за <span className="num font-semibold">{view.cat.price}</span>
         {view.cat.toPlayerId
           ? ` · отвечает ${nameOf(view, view.cat.toPlayerId)}`
           : ` · передаёт ${nameOf(view, view.cat.fromPlayerId)}`}
@@ -584,7 +624,9 @@ function SpecialNote({ view, kind }: { view: HostView; kind: 'cat' | 'auction' }
           {view.auction.leaderId && ` — ${nameOf(view, view.auction.leaderId)}`}
         </p>
         <p className="text-ws-soft">
-          {view.auction.turnPlayerId ? `ходит ${nameOf(view, view.auction.turnPlayerId)}` : 'торги закончены'}
+          {view.auction.turnPlayerId
+            ? `ходит ${nameOf(view, view.auction.turnPlayerId)}`
+            : 'торги закончены'}
           {view.auction.passedIds.length > 0 &&
             ` · спасовали: ${view.auction.passedIds.map((id) => nameOf(view, id)).join(', ')}`}
         </p>

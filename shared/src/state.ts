@@ -345,6 +345,8 @@ export interface CheatSheetQuestion {
   hostComment?: string;
   /** Тема кота в мешке: её объявляют вместо темы клетки. */
   catTheme?: string;
+  /** `src` медиа вопроса и ответа: ведущий видит, какие из них ещё заливаются. */
+  mediaSrcs?: string[];
 }
 
 export interface CheatSheetTheme {

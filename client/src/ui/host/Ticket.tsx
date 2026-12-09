@@ -2,6 +2,8 @@ import type { ReactNode } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 import type { Media } from '@svoyak/shared';
 import { QuestionMedia } from '../QuestionMedia.js';
+import { mediaProblem } from '../../local/mediaProblem.js';
+import { useFailedMedia, usePendingMedia } from '../../local/useUploads.js';
 
 interface TicketProps {
   /** Полоса над вопросом: тема, цена, таймер. */
@@ -35,6 +37,14 @@ export function Ticket({
   revealed = false,
   children,
 }: TicketProps) {
+  const pending = usePendingMedia();
+  const failed = useFailedMedia();
+  const problem = mediaProblem(
+    [media?.src, answerMedia?.src].filter((src) => src !== undefined),
+    pending,
+    failed,
+  );
+
   return (
     <article className="ws-ticket">
       <div className="grid gap-4 p-5 sm:p-6">
@@ -42,6 +52,11 @@ export function Ticket({
         {/* Текст виден целиком и сразу: ведущий читает его вслух. */}
         {text !== null && (
           <p className="text-[1.5rem] leading-[1.35] font-medium text-pretty">{text || 'Вопрос без текста'}</p>
+        )}
+        {problem && (
+          <p role="status" className={`ws-badge w-fit ${problem === 'missing' ? 'ws-badge-no' : 'ws-badge-warn'}`}>
+            {problem === 'missing' ? 'Файл не попал в игру' : 'Файл ещё загружается'}
+          </p>
         )}
         {media && <QuestionMedia media={media} variant="host" alt={text ?? ''} />}
       </div>

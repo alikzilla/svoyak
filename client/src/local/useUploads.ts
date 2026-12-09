@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { UploadTarget } from '@svoyak/shared';
 import { getFolderState, grantAccess } from './folder.js';
 import { readLocalMedia } from './localPacks.js';
@@ -190,7 +190,12 @@ function stop(message: string): void {
   record = null;
   controller?.abort();
   controller = null;
-  set({ phase: 'stopped', message, needs: null, status: state.status && { ...state.status, pending: new Set() } });
+  set({
+    phase: 'stopped',
+    message,
+    needs: null,
+    status: state.status && { ...state.status, pending: new Set() },
+  });
 }
 
 async function run(): Promise<void> {
@@ -250,7 +255,10 @@ async function prepare(): Promise<void> {
     found = await fetchAlready(current.uploads);
   } catch (cause) {
     if (record !== current) return;
-    set({ phase: 'error', message: cause instanceof Error ? cause.message : 'Нет связи с сервером' });
+    set({
+      phase: 'error',
+      message: cause instanceof Error ? cause.message : 'Нет связи с сервером',
+    });
     return;
   }
   if (record !== current) return;
@@ -368,7 +376,9 @@ export const uploadActions = {
       }
       memory.set(pack.id, new Map(media.map((item) => [item.name, item.bytes])));
     } catch (cause) {
-      set({ message: cause instanceof Error ? cause.message : 'Не удалось открыть файл' });
+      set({
+        message: cause instanceof Error ? cause.message : 'Не удалось открыть файл',
+      });
       return;
     }
     set({ message: null });
@@ -408,4 +418,10 @@ export function useUploads(code: string | null, closed: boolean): UploadsState &
     if (closed) stopUploads();
   }, [closed]);
   return { ...current, ...uploadActions };
+}
+
+/** Медиа, которые не залились и в игру не попадут (`/uploads/<space>/<file>`). */
+export function useFailedMedia(): ReadonlySet<string> {
+  const failed = useUploadsState().status?.failed;
+  return useMemo(() => new Set((failed ?? []).map(boardSrc)), [failed]);
 }
