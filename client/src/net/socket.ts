@@ -156,7 +156,12 @@ class RoomSocket {
     if (!response.ok || !body.code || !body.hostToken) {
       return { ok: false, error: body.error ?? `Ошибка ${response.status}` };
     }
-    const created = { code: body.code, hostToken: body.hostToken };
+    // С локальными паками сервер ещё говорит, куда заливать их медиа.
+    const created: CreateRoomResult = {
+      code: body.code,
+      hostToken: body.hostToken,
+      ...(Array.isArray(body.uploads) ? { uploads: body.uploads } : {}),
+    };
     const joined = await new Promise<Result<unknown>>((resolve) => {
       void this.request('room:rejoin', { code: created.code, token: created.hostToken, role: 'host' }, (result) =>
         resolve(result as Result<unknown>),

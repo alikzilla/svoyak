@@ -21,6 +21,7 @@ import { Standings } from '../Standings.js';
 import { LiveTimer } from '../Timer.js';
 import { Avatar, colorForIndex } from '../../design/Avatar.js';
 import { Shell } from '../../workspace/Shell.js';
+import { UploadProgress } from './UploadProgress.js';
 import { ConfirmDialog, ConnectionStatus, Kbd, Notice, SoundButton } from '../../workspace/ui.js';
 import { CheatSheet } from './CheatSheet.js';
 import { FinalHost } from './FinalHost.js';
@@ -56,6 +57,7 @@ export function HostGame({ view, connected }: HostGameProps) {
       bar={<GameBar view={view} />}
       aside={
         <>
+          <UploadProgress mode="chip" />
           <ConnectionStatus connected={connected} />
           <button
             type="button"
@@ -101,6 +103,9 @@ export function HostGame({ view, connected }: HostGameProps) {
         </>
       }
     >
+      <div className="mb-5 empty:hidden">
+        <UploadProgress mode="alerts" />
+      </div>
       {view.paused && (
         <div className="mb-5">
           <Notice

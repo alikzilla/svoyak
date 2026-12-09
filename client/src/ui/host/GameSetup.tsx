@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { RefreshCw, Shuffle } from 'lucide-react';
-import type { ComposeResponse, GameRecipe, PackSummary, ThemeOption } from '@svoyak/shared';
-import { GAME_LIMITS } from '@svoyak/shared';
-import { composeGame } from '../../net/gameApi.js';
+import type { ComposeResponse, GameRecipe, Pack, PackSummary, ThemeOption } from '@svoyak/shared';
+import { GAME_LIMITS, draftRecipe } from '@svoyak/shared';
+import type { PackLoader } from '../../net/gameApi.js';
 import { Stepper } from '../../workspace/ui.js';
 import { pluralWord } from '../../history/plural.js';
 
@@ -15,9 +15,14 @@ export const packsWord = (count: number): string => pluralWord(count, ['пак',
 
 /**
  * Черновик состава: какие паки берём, сколько раундов и тем, что в итоге
- * выпало. Состав считает сервер — только он знает содержимое паков.
+ * выпало. Состав считается здесь же, в браузере, — паки бывают и на
+ * устройстве ведущего, сервер о них до создания комнаты не знает.
  */
-export function useComposer(packs: PackSummary[], onRecipeChange: (recipe: GameRecipe | null) => void) {
+export function useComposer(
+  packs: PackSummary[],
+  onRecipeChange: (recipe: GameRecipe | null) => void,
+  loadPack: PackLoader,
+) {
   const [selected, setSelected] = useState<string[]>(() =>
     packs
       .filter((pack) => pack.playable)
@@ -30,36 +35,46 @@ export function useComposer(packs: PackSummary[], onRecipeChange: (recipe: GameR
   const [draft, setDraft] = useState<ComposeResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** Ответ на устаревший запрос (паки успели перещёлкнуть) не должен победить. */
+  const latest = useRef(0);
 
   const compose = useCallback(
     (seed?: number) => {
+      const request = latest.current + 1;
+      latest.current = request;
       if (selected.length === 0) {
         setDraft(null);
         setError(null);
+        setBusy(false);
         onRecipeChange(null);
         return;
       }
       setBusy(true);
-      composeGame({
-        packIds: selected,
-        rounds,
-        themesPerRound,
-        finalThemes,
-        ...(seed === undefined ? {} : { seed }),
-      })
+      void Promise.all(selected.map(async (id) => [id, await loadPack(id)] as const))
+        .then((loaded) => {
+          const byId = new Map<string, Pack>(loaded);
+          return draftRecipe(
+            { packIds: selected, rounds, themesPerRound, finalThemes, ...(seed === undefined ? {} : { seed }) },
+            (id) => byId.get(id) ?? null,
+          );
+        })
         .then((response) => {
+          if (latest.current !== request) return;
           setDraft(response);
           setError(null);
           onRecipeChange(response.recipe);
         })
         .catch((cause: unknown) => {
+          if (latest.current !== request) return;
           setDraft(null);
           setError(cause instanceof Error ? cause.message : 'Не удалось собрать игру');
           onRecipeChange(null);
         })
-        .finally(() => setBusy(false));
+        .finally(() => {
+          if (latest.current === request) setBusy(false);
+        });
     },
-    [selected, rounds, themesPerRound, finalThemes, onRecipeChange],
+    [selected, rounds, themesPerRound, finalThemes, onRecipeChange, loadPack],
   );
 
   useEffect(compose, [compose]);
@@ -120,10 +135,13 @@ export function PackChecklist({
   packs,
   selected,
   onToggle,
+  localIds,
 }: {
   packs: PackSummary[];
   selected: string[];
   onToggle: (id: string) => void;
+  /** Паки с этого устройства — с пометкой 💻. */
+  localIds?: Set<string>;
 }) {
   return (
     <ul className="-mx-1 grid gap-0.5">
@@ -146,10 +164,19 @@ export function PackChecklist({
                 {pack.finalThemesCount}
               </span>
             </span>
+            {localIds?.has(pack.id) && (
+              <span className="ws-badge shrink-0" title="Пак с этого устройства">
+                <span aria-hidden>💻</span> на устройстве
+              </span>
+            )}
             {!pack.playable && (
               <span className="flex shrink-0 items-center gap-2">
                 <span className="ws-badge ws-badge-warn">не дозаполнен</span>
-                <Link to={`/editor/${pack.id}`} className="text-ws-accent-ink text-[0.8125rem] font-medium">
+                {/* У пака с устройства свой адрес в редакторе — по папке; туда ведёт список паков. */}
+                <Link
+                  to={localIds?.has(pack.id) ? '/editor' : `/editor/${pack.id}`}
+                  className="text-ws-accent-ink text-[0.8125rem] font-medium"
+                >
                   Дописать
                 </Link>
               </span>

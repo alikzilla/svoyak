@@ -27,6 +27,40 @@ function uniqueName(raw: string, used: Set<string>): string {
   return name;
 }
 
+/** Читает .svoyak/.siq в память: пак со ссылками `media/<имя>` и его файлы. */
+export function readArchive(
+  name: string,
+  bytes: Uint8Array,
+): { pack: Pack; media: Array<{ name: string; bytes: Uint8Array }>; warnings: string[] } {
+  const warnings: string[] = [];
+  const media: Array<{ name: string; bytes: Uint8Array }> = [];
+
+  if (/\.svoyak$/i.test(name)) {
+    const read = readSvoyak(bytes);
+    for (const [path, data] of read.files) media.push({ name: path.slice('media/'.length), bytes: data });
+    return { pack: read.pack, media, warnings };
+  }
+
+  const read = readSiq(bytes);
+  const error = read.report.find((entry) => entry.level === 'error');
+  if (error) throw new Error(error.message);
+  for (const entry of read.report) if (entry.level === 'warning') warnings.push(entry.message);
+  const pack = read.pack;
+  const used = new Set<string>();
+  const renamed = new Map<string, string>();
+  for (const [src, data] of read.files) {
+    const written = uniqueName(decoded(src.slice(src.lastIndexOf('/') + 1)), used);
+    renamed.set(src, `media/${written}`);
+    media.push({ name: written, bytes: data.bytes });
+  }
+  for (const slot of eachMedia(pack)) {
+    const item = slot.get();
+    const next = item && renamed.get(item.src);
+    if (item && next) slot.set({ ...item, src: next });
+  }
+  return { pack, media, warnings };
+}
+
 /** Распаковывает .svoyak/.siq из корня папки в отдельную папку пака. Архив не удаляется. */
 export async function unpackArchive(
   root: FileSystemDirectoryHandle,
@@ -34,34 +68,9 @@ export async function unpackArchive(
   takenIds: Set<string>,
 ): Promise<{ folder: string; pack: Pack; warnings: string[] }> {
   const file = await (await root.getFileHandle(name)).getFile();
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const warnings: string[] = [];
-  let pack: Pack;
-  const media: Array<{ name: string; bytes: Uint8Array }> = [];
-
-  if (/\.svoyak$/i.test(name)) {
-    const read = readSvoyak(bytes);
-    pack = read.pack;
-    for (const [path, data] of read.files) media.push({ name: path.slice('media/'.length), bytes: data });
-  } else {
-    const read = readSiq(bytes);
-    const error = read.report.find((entry) => entry.level === 'error');
-    if (error) throw new Error(error.message);
-    for (const entry of read.report) if (entry.level === 'warning') warnings.push(entry.message);
-    pack = read.pack;
-    const used = new Set<string>();
-    const renamed = new Map<string, string>();
-    for (const [src, data] of read.files) {
-      const written = uniqueName(decoded(src.slice(src.lastIndexOf('/') + 1)), used);
-      renamed.set(src, `media/${written}`);
-      media.push({ name: written, bytes: data.bytes });
-    }
-    for (const slot of eachMedia(pack)) {
-      const item = slot.get();
-      const next = item && renamed.get(item.src);
-      if (item && next) slot.set({ ...item, src: next });
-    }
-  }
+  const read = readArchive(name, new Uint8Array(await file.arrayBuffer()));
+  const { media, warnings } = read;
+  let pack = read.pack;
 
   if (takenIds.has(pack.id)) pack = { ...pack, id: crypto.randomUUID() };
 
