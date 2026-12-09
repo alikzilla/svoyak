@@ -39,6 +39,21 @@ export const savePack = async (pack: Pack): Promise<{ pack: Pack; issues: PackIs
     }),
   );
 
+/** Перенос «В облако»: пак целиком, с его id. Уже есть такой — 409 «Такой пак уже в облаке». */
+export const importCloudPack = async (pack: Pack): Promise<Pack> => {
+  // Поле локального pack.json в облако не уходит.
+  const { format: _format, ...clean } = pack as Pack & { format?: unknown };
+  return (
+    await json<{ pack: Pack }>(
+      await fetch('/api/packs/import', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ pack: clean }),
+      }),
+    )
+  ).pack;
+};
+
 export const removePack = async (id: string): Promise<void> => {
   await json<{ ok: boolean }>(await fetch(`/api/packs/${id}`, { method: 'DELETE' }));
 };

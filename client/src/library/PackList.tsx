@@ -8,6 +8,7 @@ import { ConfirmDelete, EmptyState, Notice } from '../workspace/ui.js';
 import { FolderBar, localPackPath } from './FolderBar.js';
 import { cloudPackStore, localPackStore, type PackStore } from './packStore.js';
 import { missingNotice, savePackAsFile } from './saveFile.js';
+import { TransferDialog } from './TransferDialog.js';
 import { useLibrary, type LibraryEntry } from './useLibrary.js';
 
 const DATE = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short' });
@@ -20,6 +21,7 @@ export function PackList() {
   const library = useLibrary();
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
   const [report, setReport] = useState<ImportEntry[] | null>(null);
   const [busy, setBusy] = useState<'create' | 'json' | 'siq' | null>(null);
   const [saving, setSaving] = useState<string | null>(null);
@@ -166,6 +168,11 @@ export function PackList() {
             {info}
           </Notice>
         )}
+        {done && (
+          <Notice tone="info" action={dismiss(() => setDone(null))}>
+            {done}
+          </Notice>
+        )}
         {report && <ImportReport report={report} onClose={() => setReport(null)} />}
       </div>
 
@@ -201,6 +208,12 @@ export function PackList() {
               saving={saving === entryKey(entry)}
               onSaveFile={storeFor(entry) ? () => saveFile(entry) : undefined}
               onRemove={'summary' in entry && storeFor(entry) ? () => remove(entry) : undefined}
+              transferRoot={root}
+              onTransferred={(note) => {
+                setError(null);
+                setDone(note);
+                reload();
+              }}
             />
           ))}
         </ul>
@@ -226,11 +239,16 @@ function PackRow({
   saving,
   onSaveFile,
   onRemove,
+  transferRoot,
+  onTransferred,
 }: {
   entry: LibraryEntry;
   saving: boolean;
   onSaveFile?: () => void;
   onRemove?: () => void;
+  /** Папка библиотеки: без неё переносить некуда и неоткуда. */
+  transferRoot: FileSystemDirectoryHandle | null;
+  onTransferred: (note: string) => void;
 }) {
   if ('broken' in entry) {
     return (
@@ -295,6 +313,15 @@ function PackRow({
             {saving ? <Loader2 className="animate-spin" aria-hidden /> : <FileArchive aria-hidden />}
             Сохранить файлом
           </button>
+        )}
+        {transferRoot && (
+          <TransferDialog
+            direction={ref.location === 'cloud' ? 'toDevice' : 'toCloud'}
+            title={summary.title}
+            source={ref.location === 'cloud' ? ref.id : (ref.folder ?? '')}
+            root={transferRoot}
+            onDone={onTransferred}
+          />
         )}
         {onRemove && (
           <ConfirmDelete icon={<Trash2 aria-hidden />} title={`Удалить пак «${summary.title}»`} onConfirm={onRemove} />
