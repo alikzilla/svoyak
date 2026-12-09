@@ -8,6 +8,11 @@ describe('folderNameFor', () => {
     expect(folderNameFor('Коваль', new Set(['Коваль', 'Коваль (2)']))).toBe('Коваль (3)');
   });
 
+  it('регистр и форма юникода не различают названия', () => {
+    expect(folderNameFor('коваль', new Set(['Коваль']))).toBe('коваль (2)');
+    expect(folderNameFor('Café', new Set(['Cafe\u0301']))).toBe('Café (2)');
+  });
+
   it('пустое название — «Пак», длинное обрезается до 80 символов', () => {
     expect(folderNameFor('   ', new Set())).toBe('Пак');
     expect(folderNameFor('..', new Set())).toBe('Пак');

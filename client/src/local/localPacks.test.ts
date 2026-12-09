@@ -49,6 +49,17 @@ describe('локальные паки', () => {
     expect(await createLocalPackFolder(root, 'Коваль')).toBe('Коваль (2)');
   });
 
+  it('одинаковое название в другом регистре не затирает чужой пак', async () => {
+    const root = memoryFs();
+    const first = await createLocalPackFolder(root, 'Коваль');
+    const pack = samplePack('Коваль');
+    await writeLocalPack(root, first, pack);
+    const second = await createLocalPackFolder(root, 'коваль');
+    expect(second.toLowerCase()).not.toBe(first.toLowerCase());
+    await writeLocalPack(root, second, samplePack('коваль'));
+    expect(await readLocalPack(root, first)).toEqual(pack);
+  });
+
   it('readLocalMedia не выпускает за пределы папки пака', async () => {
     const root = memoryFs();
     const folder = await createLocalPackFolder(root, 'Тест');

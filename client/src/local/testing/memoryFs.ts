@@ -44,47 +44,50 @@ class MemoryFile {
   }
 }
 
+const key = (name: string): string => name.normalize('NFC').toLowerCase();
+
 class NotFound extends Error {
   override name = 'NotFoundError';
 }
 
 class MemoryDir {
   readonly kind = 'directory' as const;
+  /** Ключ — имя без регистра, как на диске macOS/Windows; имя сохраняется как есть. */
   readonly children = new Map<string, Entry>();
   permission: PermissionState = 'granted';
   constructor(readonly name: string) {}
 
   async getDirectoryHandle(name: string, options: { create?: boolean } = {}): Promise<MemoryDir> {
-    const found = this.children.get(name);
+    const found = this.children.get(key(name));
     if (found?.kind === 'directory') return found;
     if (found) throw new TypeError('Это файл');
     if (!options.create) throw new NotFound(name);
     const created = new MemoryDir(name);
-    this.children.set(name, created);
+    this.children.set(key(name), created);
     return created;
   }
 
   async getFileHandle(name: string, options: { create?: boolean } = {}): Promise<MemoryFile> {
-    const found = this.children.get(name);
+    const found = this.children.get(key(name));
     if (found?.kind === 'file') return found;
     if (found) throw new TypeError('Это папка');
     if (!options.create) throw new NotFound(name);
     const created = new MemoryFile(name);
-    this.children.set(name, created);
+    this.children.set(key(name), created);
     return created;
   }
 
   async removeEntry(name: string, options: { recursive?: boolean } = {}): Promise<void> {
-    const found = this.children.get(name);
+    const found = this.children.get(key(name));
     if (!found) throw new NotFound(name);
     if (found.kind === 'directory' && found.children.size > 0 && !options.recursive) {
       throw new Error('Папка не пуста');
     }
-    this.children.delete(name);
+    this.children.delete(key(name));
   }
 
   async *entries(): AsyncGenerator<[string, Entry]> {
-    for (const entry of Array.from(this.children)) yield entry;
+    for (const entry of Array.from(this.children.values())) yield [entry.name, entry];
   }
 
   async queryPermission(): Promise<PermissionState> {

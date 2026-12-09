@@ -7,9 +7,12 @@ const MAX_LENGTH = 80;
 export function folderNameFor(title: string, taken: Set<string>): string {
   const cleaned = title.replace(FORBIDDEN, '-').trim().slice(0, MAX_LENGTH).trim();
   const base = cleaned.replace(/^\.+$/, '') || 'Пак';
-  if (!taken.has(base)) return base;
+  // Диски macOS и Windows не различают регистр, а юникод бывает в разных формах.
+  const fold = (name: string): string => name.normalize('NFC').toLowerCase();
+  const busy = new Set([...taken].map(fold));
+  if (!busy.has(fold(base))) return base;
   for (let n = 2; ; n++) {
     const candidate = `${base} (${n})`;
-    if (!taken.has(candidate)) return candidate;
+    if (!busy.has(fold(candidate))) return candidate;
   }
 }
