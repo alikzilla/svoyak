@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import type { ComposeResponse, Pack, PackResponse, PacksListResponse } from '@svoyak/shared';
+import { STORAGE_BUDGET_BYTES, type ComposeResponse, type Pack, type PackResponse, type PacksListResponse, type StorageUsage } from '@svoyak/shared';
 import { World } from '../testing/world.js';
 
 // Сайт в памяти: запросы уходят прямо в обработчик API, без сети.
@@ -143,6 +143,31 @@ describe('загрузка медиа', () => {
     expect(media.kind).toBe('image');
     expect(src).toMatch(new RegExp(`^/uploads/${pack.id}/[\\w-]+\\.png$`));
     expect(world.mediaPut.get(src.replace('/uploads/', ''))).toBe('image/png');
+  });
+
+  it('при заполненном облаке отказывает до записи', async () => {
+    const pack = await createPack();
+    const stored = world.mediaPut.size;
+    world.library.recordMedia('чужой-пак', STORAGE_BUDGET_BYTES);
+    const response = await fetch(`${base}/api/packs/${pack.id}/media`, {
+      method: 'PUT',
+      headers: { 'content-type': 'image/png', 'content-length': '3' },
+      body: new Uint8Array([1, 2, 3]),
+    });
+    expect(response.status).toBe(413);
+    expect(await response.text()).toContain('В облаке нет места');
+    expect(world.mediaPut.size).toBe(stored);
+    world.library.releaseSpace('чужой-пак');
+  });
+
+  it('загруженные байты попадают в учёт, а удаление пака их возвращает', async () => {
+    const usage = async () => ((await (await fetch(`${base}/api/storage`)).json()) as StorageUsage).usedBytes;
+    const pack = await createPack();
+    const before = await usage();
+    await upload(pack.id, 'image/png', new Uint8Array([1, 2, 3]));
+    expect(await usage()).toBe(before + 3);
+    await fetch(`${base}/api/packs/${pack.id}`, { method: 'DELETE' });
+    expect(await usage()).toBe(before);
   });
 
   it('чужой тип файла не принимается', async () => {

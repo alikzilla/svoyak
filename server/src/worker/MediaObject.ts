@@ -57,6 +57,12 @@ export class MediaObject extends DurableObject<Env> {
     )`);
   }
 
+  /** Сколько байт занимают файлы пака. */
+  totalBytes(): number {
+    const row = this.sql.exec<{ total: number }>('SELECT COALESCE(SUM(size), 0) AS total FROM files').toArray()[0];
+    return row?.total ?? 0;
+  }
+
   /** Удалить все файлы пака. */
   async deleteAll(): Promise<void> {
     await this.ctx.storage.deleteAll();
@@ -113,7 +119,7 @@ export class MediaObject extends DurableObject<Env> {
     }
 
     this.sql.exec('INSERT OR REPLACE INTO files (name, type, size, chunks) VALUES (?, ?, ?, ?)', name, type, size, index);
-    return new Response(null, { status: 201 });
+    return new Response(String(size), { status: 201 });
   }
 
   private serve(name: string, request: Request): Response {

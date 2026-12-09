@@ -14,6 +14,7 @@ import type {
   PackSummary,
   RecipeResolution,
   RoomSettings,
+  StorageUsage,
 } from '@svoyak/shared';
 import { GAME_LIMITS, MODIFIER_KINDS, validatePack } from '@svoyak/shared';
 import { planModifierCells } from '../engine/modifiers.js';
@@ -39,11 +40,22 @@ export interface LibraryPort {
   composition(game: Game): Awaitable<RecipeResolution>;
   resolveSetup(request: SetupRequest): Awaitable<GameSetup | string>;
   history(): Awaitable<HistoryResponse>;
+  storageUsage(): Awaitable<StorageUsage>;
+  /** Записать залитые в пространство байты. */
+  recordMedia(spaceId: string, bytes: number): Awaitable<void>;
+  /** Вернуть место пространства (пака или временного). */
+  releaseSpace(spaceId: string): Awaitable<void>;
+  spaceKind(spaceId: string): Awaitable<'pack' | 'temp' | null>;
+  /** Занять место под временное пространство комнаты. */
+  reserveSpace(spaceId: string, bytes: number): Awaitable<void>;
+  fitsStorage(bytes: number): Awaitable<boolean>;
 }
 
 export interface MediaPort {
-  /** Сохранить файл пака, вернуть его имя. */
-  put(packId: string, fileName: string, type: string, body: ReadableStream<Uint8Array>): Promise<void>;
+  /** Сохранить файл пака, вернуть записанные байты. */
+  put(packId: string, fileName: string, type: string, body: ReadableStream<Uint8Array>): Promise<number>;
+  /** Сколько байт лежит в пространстве. */
+  totalBytes(spaceId: string): Promise<number>;
   deleteAll(packId: string): Promise<void>;
 }
 
@@ -68,6 +80,7 @@ export interface ApiContext {
 }
 
 const MAX_TITLE = 80;
+const megabytes = (bytes: number): number => Math.ceil(bytes / 1024 / 1024);
 /** Один файл медиа. Больше в бесплатном Cloudflare не поместится в запрос. */
 export const MAX_MEDIA_BYTES = 50 * 1024 * 1024;
 
@@ -215,6 +228,8 @@ export async function handleApi(request: Request, ctx: ApiContext): Promise<Resp
       return json(201, created);
     }
 
+    if (route === 'GET /api/storage') return json(200, await library.storageUsage());
+
     if (section === 'history' && parts.length === 1 && method === 'GET') {
       return json(200, await library.history());
     }
@@ -270,14 +285,20 @@ async function packsRoute(
     if (Number.isFinite(length) && length > MAX_MEDIA_BYTES) {
       return error(413, `Файл больше ${MAX_MEDIA_BYTES / 1024 / 1024} МБ`);
     }
+    if (Number.isFinite(length) && !(await library.fitsStorage(length))) {
+      const { usedBytes, budgetBytes } = await library.storageUsage();
+      return error(413, `В облаке нет места: нужно ${megabytes(length)} МБ, свободно ${megabytes(Math.max(0, budgetBytes - usedBytes))} МБ`);
+    }
     if (!request.body) return error(400, 'Файл не получен');
     // Имя своё: пользовательское могло бы увести запись из папки пака.
     const fileName = `${crypto.randomUUID()}${info.extension}`;
+    let written: number;
     try {
-      await ctx.media.put(id, fileName, type, request.body);
+      written = await ctx.media.put(id, fileName, type, request.body);
     } catch (cause) {
       return error(413, cause instanceof Error ? cause.message : 'Файл не принят');
     }
+    await library.recordMedia(id, written);
     const media: Media = { kind: info.kind, src: `/uploads/${id}/${fileName}` };
     return json(201, { media });
   }
@@ -307,7 +328,10 @@ async function packsRoute(
 
   if (method === 'DELETE') {
     const { mediaFree } = await library.deletePack(id);
-    if (mediaFree) await ctx.media.deleteAll(id);
+    if (mediaFree) {
+      await ctx.media.deleteAll(id);
+      await library.releaseSpace(id);
+    }
     return json(200, { ok: true });
   }
 

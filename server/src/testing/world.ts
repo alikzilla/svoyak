@@ -255,9 +255,11 @@ export class World {
       password: this.password,
       media: {
         put: async (packId, fileName, type, body) => {
-          await new Response(body).arrayBuffer();
+          const size = (await new Response(body).arrayBuffer()).byteLength;
           this.mediaPut.set(`${packId}/${fileName}`, type);
+          return size;
         },
+        totalBytes: async () => 0,
         deleteAll: async (packId) => {
           this.mediaDeleted.push(packId);
         },

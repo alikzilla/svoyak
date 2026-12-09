@@ -21,7 +21,12 @@ function apiContext(env: Env): ApiContext {
           headers: { 'content-type': type },
           body,
         });
-        if (!response.ok) throw new Error(await response.text());
+        const text = await response.text();
+        if (!response.ok) throw new Error(text);
+        return Number(text) || 0;
+      },
+      async totalBytes(spaceId) {
+        return mediaOf(env, spaceId).totalBytes();
       },
       async deleteAll(packId) {
         await mediaOf(env, packId).deleteAll();

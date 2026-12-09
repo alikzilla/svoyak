@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import type { ComposeRequest, Game, GameRecipe, GameResult, Pack } from '@svoyak/shared';
 import { Library, type SetupRequest } from '../library/Library.js';
-import type { Env } from './env.js';
+import { mediaOf, type Env } from './env.js';
 import { SEED_PACKS } from './seed.js';
 import { SqlDocStore } from './sqlStore.js';
 
@@ -11,11 +11,60 @@ import { SqlDocStore } from './sqlStore.js';
  */
 export class LibraryObject extends DurableObject<Env> {
   private readonly library: Library;
+  private readonly store: SqlDocStore;
+  private backfilling: Promise<void> | null = null;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    this.library = new Library(new SqlDocStore(ctx.storage.sql));
+    this.store = new SqlDocStore(ctx.storage.sql);
+    this.library = new Library(this.store);
     this.library.seed(SEED_PACKS);
+  }
+
+  /** Один раз досчитывает медиа, лежавшие в облаке до появления журнала места. */
+  private backfill(): Promise<void> {
+    // Один прогон на всех: параллельные вызовы не должны записать байты дважды.
+    this.backfilling ??= this.runBackfill();
+    return this.backfilling;
+  }
+
+  private async runBackfill(): Promise<void> {
+    const done = this.store.get<boolean>('meta', 'ledgerBackfilled');
+    if (done === null) {
+      for (const id of this.library.needsBackfill()) {
+        const bytes = await mediaOf(this.env, id).totalBytes();
+        this.library.recordMedia(id, bytes);
+      }
+      this.store.put('meta', 'ledgerBackfilled', true);
+    }
+  }
+
+  async storageUsage() {
+    await this.backfill();
+    return this.library.storageUsage();
+  }
+
+  async recordMedia(spaceId: string, bytes: number) {
+    await this.backfill();
+    this.library.recordMedia(spaceId, bytes);
+  }
+
+  releaseSpace(spaceId: string) {
+    this.library.releaseSpace(spaceId);
+  }
+
+  spaceKind(spaceId: string) {
+    return this.library.spaceKind(spaceId);
+  }
+
+  async reserveSpace(spaceId: string, bytes: number) {
+    await this.backfill();
+    this.library.reserveSpace(spaceId, bytes);
+  }
+
+  async fitsStorage(bytes: number) {
+    await this.backfill();
+    return this.library.fitsStorage(bytes);
   }
 
   listPacks() {

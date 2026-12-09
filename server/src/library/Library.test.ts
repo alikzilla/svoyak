@@ -141,3 +141,15 @@ describe('стартовые паки', () => {
     expect(library.getPack('../secret')).toBeNull();
   });
 });
+
+describe('Library: журнал места', () => {
+  it('needsBackfill называет паки без записи в журнале', () => {
+    const library = new Library(new MemoryStore());
+    library.savePack(pack('a', ['t']));
+    library.savePack(pack('b', ['t']));
+    library.recordMedia('a', 10);
+    expect(library.needsBackfill()).toEqual(['b']);
+    library.recordMedia('b', 0);
+    expect(library.needsBackfill()).toEqual([]);
+  });
+});

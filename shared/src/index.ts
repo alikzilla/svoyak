@@ -13,3 +13,4 @@ export * from './timer.js';
 export * from './history.js';
 export * from './intro.js';
 export * from './wire.js';
+export * from './storage.js';

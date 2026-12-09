@@ -11,6 +11,7 @@ import type {
   PackLookup,
   PackSummary,
   RecipeResolution,
+  StorageUsage,
   ThemeRef,
 } from '@svoyak/shared';
 import {
@@ -22,6 +23,7 @@ import {
   validatePack,
 } from '@svoyak/shared';
 import { hallOfFame } from '../engine/history.js';
+import { StorageLedger } from './storage.js';
 import type { DocStore } from './store.js';
 
 /** Идентификатор приходит от клиента: только безопасные символы. */
@@ -118,7 +120,11 @@ export function collectMediaRefs(value: unknown, into: Set<string> = new Set()):
  * держит один Durable Object, поэтому записи не перебивают друг друга.
  */
 export class Library {
-  constructor(private readonly store: DocStore) {}
+  private readonly ledger: StorageLedger;
+
+  constructor(private readonly store: DocStore) {
+    this.ledger = new StorageLedger(store);
+  }
 
   readonly getPack: PackLookup = (id) => (isSafeId(id) ? this.store.get<Pack>('packs', id) : null);
 
@@ -158,6 +164,39 @@ export class Library {
     }
     this.store.put('meta', 'seeded', true);
     return added;
+  }
+
+  storageUsage(): StorageUsage {
+    return this.ledger.usage();
+  }
+
+  /** Залитые в пространство байты. Вид пространства сохраняется, если оно уже есть. */
+  recordMedia(spaceId: string, bytes: number): void {
+    this.ledger.add(spaceId, bytes, this.ledger.kindOf(spaceId) ?? 'pack');
+  }
+
+  releaseSpace(spaceId: string): void {
+    this.ledger.release(spaceId);
+  }
+
+  spaceKind(spaceId: string): 'pack' | 'temp' | null {
+    return this.ledger.kindOf(spaceId);
+  }
+
+  reserveSpace(spaceId: string, bytes: number): void {
+    this.ledger.reserve(spaceId, bytes);
+  }
+
+  fitsStorage(bytes: number): boolean {
+    return this.ledger.fits(bytes);
+  }
+
+  /** Облачные паки, которых ещё нет в журнале места: их медиа надо досчитать. */
+  needsBackfill(): string[] {
+    return this.store
+      .list<Pack>('packs')
+      .filter((pack) => typeof pack?.id === 'string' && !this.ledger.has(pack.id))
+      .map((pack) => pack.id);
   }
 
   compose(request: ComposeRequest): ComposeResponse {
