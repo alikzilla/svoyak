@@ -20,6 +20,8 @@ export function useClock(): { read: () => ClockReading } {
     const ping = (): void => {
       const t0 = Date.now();
       socket.emit('clock:ping', { t0 }, (pong: ClockPong) => {
+        // Сервер мерит пинг по своим часам: возвращаем метку сразу же.
+        if (pong.probe) socket.emit('clock:probe', { probe: pong.probe });
         const t1 = Date.now();
         const rtt = t1 - pong.t0;
         // Предполагаем симметричную задержку: серверное время в момент ответа + половина RTT.

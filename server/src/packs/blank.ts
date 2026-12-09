@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import type { Pack } from '@svoyak/shared';
 
 /** Идентификатор из названия: читаемый в имени файла, но безопасный для пути. */
@@ -18,7 +17,7 @@ export function makePackId(title: string): string {
     .replace(/^-+|-+$/g, '')
     .slice(0, 40);
 
-  const suffix = randomUUID().slice(0, 6);
+  const suffix = crypto.randomUUID().slice(0, 6);
   return translit === '' ? `pack-${suffix}` : `${translit}-${suffix}`;
 }
 

@@ -1,0 +1,389 @@
+import type {
+  ComposeRequest,
+  ComposeResponse,
+  CreateRoomPayload,
+  CreateRoomResult,
+  Game,
+  GameSummary,
+  HistoryResponse,
+  Media,
+  MediaKind,
+  ModifierKind,
+  ModifierPlan,
+  Pack,
+  PackSummary,
+  RecipeResolution,
+  RoomSettings,
+} from '@svoyak/shared';
+import { GAME_LIMITS, MODIFIER_KINDS, validatePack } from '@svoyak/shared';
+import { planModifierCells } from '../engine/modifiers.js';
+import { isValidPayload } from '../io/payloads.js';
+import { makeBlankPack } from '../packs/blank.js';
+import { isSafeId, type GameSetup, type SetupRequest } from '../library/Library.js';
+import { checkPassword, isHost, loginCookie, logoutCookie } from './auth.js';
+
+type Awaitable<T> = T | Promise<T>;
+
+/** Библиотека, как её видит API: в тестах — объект в памяти, в Cloudflare —
+ *  заглушка Durable Object, у которой каждый метод возвращает промис. */
+export interface LibraryPort {
+  listPacks(): Awaitable<PackSummary[]>;
+  getPack(id: string): Awaitable<Pack | null>;
+  savePack(pack: Pack): Awaitable<void>;
+  deletePack(id: string): Awaitable<{ mediaFree: boolean }>;
+  compose(request: ComposeRequest): Awaitable<ComposeResponse>;
+  getGame(id: string): Awaitable<Game | null>;
+  listGames(): Awaitable<GameSummary[]>;
+  saveGame(game: Game): Awaitable<void>;
+  deleteGame(id: string): Awaitable<void>;
+  composition(game: Game): Awaitable<RecipeResolution>;
+  resolveSetup(request: SetupRequest): Awaitable<GameSetup | string>;
+  history(): Awaitable<HistoryResponse>;
+}
+
+export interface MediaPort {
+  /** Сохранить файл пака, вернуть его имя. */
+  put(packId: string, fileName: string, type: string, body: ReadableStream<Uint8Array>): Promise<void>;
+  deleteAll(packId: string): Promise<void>;
+}
+
+export interface NewRoomRequest {
+  pack: Pack;
+  settings?: Partial<RoomSettings>;
+  modifierCells: Record<string, ModifierKind>;
+  modifierPlan: ModifierPlan;
+  origin: string;
+}
+
+export interface RoomsPort {
+  create(room: NewRoomRequest): Promise<CreateRoomResult>;
+}
+
+export interface ApiContext {
+  library: LibraryPort;
+  media: MediaPort;
+  rooms: RoomsPort;
+  /** Пароль ведущего; пусто — сайт открыт (локальный запуск). */
+  password: string | undefined;
+}
+
+const MAX_TITLE = 80;
+/** Один файл медиа. Больше в бесплатном Cloudflare не поместится в запрос. */
+export const MAX_MEDIA_BYTES = 50 * 1024 * 1024;
+
+const MEDIA_TYPES: Record<string, { kind: MediaKind; extension: string }> = {
+  'image/jpeg': { kind: 'image', extension: '.jpg' },
+  'image/png': { kind: 'image', extension: '.png' },
+  'image/gif': { kind: 'image', extension: '.gif' },
+  'image/webp': { kind: 'image', extension: '.webp' },
+  'image/svg+xml': { kind: 'image', extension: '.svg' },
+  'audio/mpeg': { kind: 'audio', extension: '.mp3' },
+  'audio/ogg': { kind: 'audio', extension: '.ogg' },
+  'audio/wav': { kind: 'audio', extension: '.wav' },
+  'audio/x-wav': { kind: 'audio', extension: '.wav' },
+  'audio/mp4': { kind: 'audio', extension: '.m4a' },
+  'video/mp4': { kind: 'video', extension: '.mp4' },
+  'video/webm': { kind: 'video', extension: '.webm' },
+};
+
+export const mediaTypeFor = (fileName: string): string => {
+  const extension = fileName.slice(fileName.lastIndexOf('.')).toLowerCase();
+  const found = Object.entries(MEDIA_TYPES).find(([, info]) => info.extension === extension);
+  return found?.[0] ?? 'application/octet-stream';
+};
+
+const json = (status: number, body: unknown, headers: Record<string, string> = {}): Response =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers },
+  });
+
+const error = (status: number, message: string): Response => json(status, { error: message });
+
+async function readJson(request: Request): Promise<unknown> {
+  try {
+    return await request.json();
+  } catch {
+    return null;
+  }
+}
+
+const inRange = (value: unknown, [min, max]: readonly [number, number]): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
+
+function readComposeRequest(body: unknown): ComposeRequest | string {
+  if (typeof body !== 'object' || body === null) return 'Ожидается объект запроса';
+  const raw = body as Record<string, unknown>;
+  const packIds = raw['packIds'];
+  if (!Array.isArray(packIds) || packIds.length === 0) return 'Выберите хотя бы один пак';
+  if (!packIds.every((id): id is string => typeof id === 'string')) return 'Неверный список паков';
+  if (!inRange(raw['rounds'], GAME_LIMITS.rounds)) return 'Раундов должно быть от 1 до 5';
+  if (!inRange(raw['themesPerRound'], GAME_LIMITS.themesPerRound)) return 'Тем в раунде должно быть от 1 до 8';
+  if (!inRange(raw['finalThemes'], GAME_LIMITS.finalThemes)) return 'Финальных тем должно быть от 1 до 8';
+  const seed = raw['seed'];
+  return {
+    packIds,
+    rounds: raw['rounds'],
+    themesPerRound: raw['themesPerRound'],
+    finalThemes: raw['finalThemes'],
+    ...(typeof seed === 'number' ? { seed } : {}),
+  };
+}
+
+function readPlan(raw: unknown): ModifierPlan | string {
+  if (typeof raw !== 'object' || raw === null) return 'Ожидается план модификаторов';
+  const plan = raw as Record<string, unknown>;
+  const perRound = plan['perRound'];
+  const [min, max] = GAME_LIMITS.modifiersPerRound;
+  if (typeof perRound !== 'number' || !Number.isInteger(perRound) || perRound < min || perRound > max) {
+    return `Модификаторов на раунд должно быть от ${min} до ${max}`;
+  }
+  const kinds = plan['kinds'];
+  if (!Array.isArray(kinds)) return 'Ожидается список видов модификаторов';
+  for (const kind of kinds) {
+    if (typeof kind !== 'string' || !(MODIFIER_KINDS as readonly string[]).includes(kind)) {
+      return `Неизвестный модификатор: ${String(kind)}`;
+    }
+  }
+  return { perRound, kinds: kinds as ModifierPlan['kinds'] };
+}
+
+const titleFrom = (body: unknown, fallback: string): string => {
+  const title =
+    typeof body === 'object' && body !== null && 'title' in body && typeof body.title === 'string'
+      ? body.title.trim().slice(0, MAX_TITLE)
+      : '';
+  return title === '' ? fallback : title;
+};
+
+/** Адреса, открытые без пароля: игрокам и общему экрану API не нужно вовсе. */
+const PUBLIC = new Set(['GET /api/health', 'GET /api/session', 'POST /api/login', 'POST /api/logout']);
+
+/**
+ * Весь REST сайта: паки, игры, медиа, «Зал славы», создание комнат и вход
+ * ведущего. Возвращает null, если адрес не из API.
+ */
+export async function handleApi(request: Request, ctx: ApiContext): Promise<Response | null> {
+  const url = new URL(request.url);
+  if (!url.pathname.startsWith('/api/')) return null;
+  const parts = url.pathname.slice('/api/'.length).split('/').filter((part) => part !== '');
+  const method = request.method.toUpperCase();
+  const secure = url.protocol === 'https:';
+  const route = `${method} /api/${parts.join('/')}`;
+
+  if (route === 'GET /api/health') return json(200, { ok: true });
+
+  if (route === 'GET /api/session') {
+    return json(200, { required: Boolean(ctx.password), authed: await isHost(request, ctx.password) });
+  }
+
+  if (route === 'POST /api/login') {
+    const body = (await readJson(request)) as { password?: unknown } | null;
+    if (!ctx.password) return json(200, { ok: true });
+    if (!(await checkPassword(body?.password, ctx.password))) return error(401, 'Неверный пароль');
+    return json(200, { ok: true }, { 'set-cookie': await loginCookie(ctx.password, secure) });
+  }
+
+  if (route === 'POST /api/logout') return json(200, { ok: true }, { 'set-cookie': logoutCookie(secure) });
+
+  if (!PUBLIC.has(route) && !(await isHost(request, ctx.password))) {
+    return error(401, 'Нужен пароль ведущего');
+  }
+
+  const [section, id, sub] = parts;
+  const { library } = ctx;
+
+  try {
+    if (section === 'rooms' && parts.length === 1 && method === 'POST') {
+      const body = await readJson(request);
+      if (!isValidPayload('room:create', body)) return error(400, 'Сервер не понял запрос');
+      const payload = body as CreateRoomPayload;
+      const setup = await library.resolveSetup({
+        ...(payload.packId !== undefined ? { packId: payload.packId } : {}),
+        ...(payload.recipe !== undefined ? { recipe: payload.recipe } : {}),
+        ...(payload.gameId !== undefined ? { gameId: payload.gameId } : {}),
+      });
+      if (typeof setup === 'string') return error(400, setup);
+      // Раскладка модификаторов случайна — считаем здесь, а не в чистом редьюсере.
+      const created = await ctx.rooms.create({
+        pack: setup.pack,
+        ...(payload.settings ? { settings: payload.settings } : {}),
+        modifierCells: planModifierCells(setup.pack, setup.modifierPlan),
+        modifierPlan: setup.modifierPlan,
+        origin: url.origin,
+      });
+      return json(201, created);
+    }
+
+    if (section === 'history' && parts.length === 1 && method === 'GET') {
+      return json(200, await library.history());
+    }
+
+    if (section === 'compose' && parts.length === 1 && method === 'POST') {
+      const composeRequest = readComposeRequest(await readJson(request));
+      if (typeof composeRequest === 'string') return error(400, composeRequest);
+      try {
+        return json(200, await library.compose(composeRequest));
+      } catch (cause) {
+        return error(400, cause instanceof Error ? cause.message : 'Не удалось собрать игру');
+      }
+    }
+
+    if (section === 'packs') return await packsRoute(request, ctx, method, id, sub);
+    if (section === 'games') return await gamesRoute(request, ctx, method, id, sub);
+  } catch (cause) {
+    console.error(`[api] ${route}:`, cause);
+    return error(500, 'Сервер не смог выполнить запрос');
+  }
+
+  return error(404, 'Нет такого адреса');
+}
+
+async function packsRoute(
+  request: Request,
+  ctx: ApiContext,
+  method: string,
+  id: string | undefined,
+  sub: string | undefined,
+): Promise<Response> {
+  const { library } = ctx;
+
+  if (id === undefined) {
+    if (method === 'GET') return json(200, { packs: await library.listPacks() });
+    if (method === 'POST') {
+      const pack = makeBlankPack(titleFrom(await readJson(request), 'Новый пак'));
+      await library.savePack(pack);
+      return json(201, { pack });
+    }
+    return error(405, 'Метод не поддерживается');
+  }
+
+  if (!isSafeId(id)) return error(404, 'Пак не найден');
+
+  if (sub === 'media') {
+    if (method !== 'PUT' && method !== 'POST') return error(405, 'Метод не поддерживается');
+    if (!(await library.getPack(id))) return error(404, 'Пак не найден');
+    const type = (request.headers.get('content-type') ?? '').split(';')[0]?.trim().toLowerCase() ?? '';
+    const info = MEDIA_TYPES[type];
+    if (!info) return error(415, 'Поддерживаются только картинки, аудио и видео');
+    const length = Number(request.headers.get('content-length') ?? 'NaN');
+    if (Number.isFinite(length) && length > MAX_MEDIA_BYTES) {
+      return error(413, `Файл больше ${MAX_MEDIA_BYTES / 1024 / 1024} МБ`);
+    }
+    if (!request.body) return error(400, 'Файл не получен');
+    // Имя своё: пользовательское могло бы увести запись из папки пака.
+    const fileName = `${crypto.randomUUID()}${info.extension}`;
+    try {
+      await ctx.media.put(id, fileName, type, request.body);
+    } catch (cause) {
+      return error(413, cause instanceof Error ? cause.message : 'Файл не принят');
+    }
+    const media: Media = { kind: info.kind, src: `/uploads/${id}/${fileName}` };
+    return json(201, { media });
+  }
+
+  if (sub !== undefined) return error(404, 'Нет такого адреса');
+
+  const existing = await library.getPack(id);
+  if (!existing) return error(404, 'Пак не найден');
+
+  if (method === 'GET') return json(200, { pack: existing });
+
+  if (method === 'PUT') {
+    const body = await readJson(request);
+    const incoming =
+      typeof body === 'object' && body !== null && 'pack' in body ? (body.pack as Pack) : null;
+    if (!incoming || typeof incoming !== 'object') return error(400, 'Ожидается объект пака');
+    if (!Array.isArray(incoming.rounds) || typeof incoming.final !== 'object' || incoming.final === null) {
+      return error(400, 'Пак должен содержать раунды и финал');
+    }
+    // Идентификатор берём из адреса: тело запроса не должно уметь писать в чужой пак.
+    const pack: Pack = { ...incoming, id: existing.id, createdAt: existing.createdAt, updatedAt: Date.now() };
+    // Недоделанный пак сохраняем: правка идёт постепенно. Проблемы возвращаем,
+    // чтобы редактор их показал, а играть таким паком не даст создание комнаты.
+    await library.savePack(pack);
+    return json(200, { pack, issues: validatePack(pack) });
+  }
+
+  if (method === 'DELETE') {
+    const { mediaFree } = await library.deletePack(id);
+    if (mediaFree) await ctx.media.deleteAll(id);
+    return json(200, { ok: true });
+  }
+
+  return error(405, 'Метод не поддерживается');
+}
+
+async function gamesRoute(
+  request: Request,
+  ctx: ApiContext,
+  method: string,
+  id: string | undefined,
+  sub: string | undefined,
+): Promise<Response> {
+  const { library } = ctx;
+
+  if (id === undefined) {
+    if (method === 'GET') return json(200, { games: await library.listGames() });
+    if (method === 'POST') {
+      const now = Date.now();
+      const game: Game = {
+        id: `game-${crypto.randomUUID().slice(0, 8)}`,
+        title: titleFrom(await readJson(request), 'Новая игра'),
+        createdAt: now,
+        updatedAt: now,
+        recipe: { rounds: [], final: [] },
+        modifiers: { perRound: 0, kinds: [] },
+      };
+      await library.saveGame(game);
+      return json(201, { game });
+    }
+    return error(405, 'Метод не поддерживается');
+  }
+
+  const existing = isSafeId(id) ? await library.getGame(id) : null;
+  if (!existing) return error(404, 'Игра не найдена');
+
+  // Подписанный состав уже сохранённой игры — без пересборки.
+  if (sub === 'composition' && method === 'GET') {
+    return json(200, { resolution: await library.composition(existing) });
+  }
+  if (sub !== undefined) return error(404, 'Нет такого адреса');
+
+  if (method === 'GET') return json(200, { game: existing });
+
+  if (method === 'PUT') {
+    const body = await readJson(request);
+    const incoming =
+      typeof body === 'object' && body !== null && 'game' in body ? (body.game as Game) : null;
+    if (!incoming || typeof incoming !== 'object') return error(400, 'Ожидается объект игры');
+    if (typeof incoming.recipe !== 'object' || incoming.recipe === null) return error(400, 'В игре нет состава');
+    if (!Array.isArray(incoming.recipe.rounds) || !Array.isArray(incoming.recipe.final)) {
+      return error(400, 'Состав должен содержать раунды и финал');
+    }
+    if (incoming.recipe.rounds.length > GAME_LIMITS.rounds[1]) {
+      return error(400, `Раундов не больше ${GAME_LIMITS.rounds[1]}`);
+    }
+    const plan = readPlan(incoming.modifiers);
+    if (typeof plan === 'string') return error(400, plan);
+    // Нестроковый заголовок ведём как отсутствующий: откатываемся к прежнему.
+    const title = typeof incoming.title === 'string' ? incoming.title.trim().slice(0, MAX_TITLE) : '';
+    const game: Game = {
+      ...incoming,
+      id: existing.id,
+      title: title || existing.title,
+      createdAt: existing.createdAt,
+      updatedAt: Date.now(),
+      modifiers: plan,
+    };
+    await library.saveGame(game);
+    return json(200, { game });
+  }
+
+  if (method === 'DELETE') {
+    await library.deleteGame(id);
+    return json(200, { ok: true });
+  }
+
+  return error(405, 'Метод не поддерживается');
+}

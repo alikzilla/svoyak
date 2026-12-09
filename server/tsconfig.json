@@ -1,9 +1,19 @@
 {
   "extends": "../tsconfig.base.json",
   "compilerOptions": {
-    "types": ["node"],
-    "lib": ["ES2023"],
+    "types": [
+      "node"
+    ],
+    "lib": [
+      "ES2023"
+    ],
     "noEmit": true
   },
-  "include": ["src", "../shared/src"]
+  "include": [
+    "src",
+    "../shared/src"
+  ],
+  "exclude": [
+    "src/worker/**/*.ts"
+  ]
 }

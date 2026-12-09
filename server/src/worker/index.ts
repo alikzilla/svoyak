@@ -1,0 +1,81 @@
+import { handleApi, type ApiContext, type LibraryPort } from '../http/api.js';
+import { isSafeId } from '../library/Library.js';
+import { generateRoomCode, isRoomCode } from '../room/roomCode.js';
+import { libraryOf, mediaOf, roomOf, type Env } from './env.js';
+
+export { RoomObject } from './RoomObject.js';
+export { LibraryObject } from './LibraryObject.js';
+export { MediaObject } from './MediaObject.js';
+
+/** Сколько раз пробуем новый код, если выпал занятый. */
+const CODE_ATTEMPTS = 20;
+
+function apiContext(env: Env): ApiContext {
+  return {
+    library: libraryOf(env) as unknown as LibraryPort,
+    password: env.HOST_PASSWORD,
+    media: {
+      async put(packId, fileName, type, body) {
+        const response = await mediaOf(env, packId).fetch(`https://media/${encodeURIComponent(fileName)}`, {
+          method: 'PUT',
+          headers: { 'content-type': type },
+          body,
+        });
+        if (!response.ok) throw new Error(await response.text());
+      },
+      async deleteAll(packId) {
+        await mediaOf(env, packId).deleteAll();
+      },
+    },
+    rooms: {
+      async create(room) {
+        for (let attempt = 0; attempt < CODE_ATTEMPTS; attempt += 1) {
+          const code = generateRoomCode();
+          const hostToken = crypto.randomUUID();
+          if (await roomOf(env, code).create({ ...room, code, hostToken })) return { code, hostToken };
+        }
+        throw new Error('Не удалось подобрать свободный код комнаты');
+      },
+    },
+  };
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+
+    // Соединение участника с комнатой: /ws/<код>.
+    if (url.pathname.startsWith('/ws/')) {
+      const code = url.pathname.slice('/ws/'.length);
+      if (!isRoomCode(code)) return new Response('Комната не найдена', { status: 404 });
+      if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') {
+        return new Response('Нужен WebSocket', { status: 426 });
+      }
+      return roomOf(env, code).fetch(request);
+    }
+
+    // Медиа вопросов: /uploads/<пак>/<файл>.
+    if (url.pathname.startsWith('/uploads/')) {
+      const [packId, fileName, ...rest] = url.pathname.slice('/uploads/'.length).split('/');
+      if (!packId || !fileName || rest.length > 0 || !isSafeId(packId)) {
+        return new Response('Not found', { status: 404 });
+      }
+      if (request.method !== 'GET' && request.method !== 'HEAD') {
+        return new Response('Method not allowed', { status: 405 });
+      }
+      const headers = new Headers();
+      for (const name of ['range', 'if-none-match']) {
+        const value = request.headers.get(name);
+        if (value) headers.set(name, value);
+      }
+      return mediaOf(env, packId).fetch(`https://media/${fileName}`, { method: request.method, headers });
+    }
+
+    const api = await handleApi(request, apiContext(env));
+    if (api) return api;
+
+    // Всё остальное — собранный клиент. Сюда доходят только запросы, которые
+    // Cloudflare не отдал из статики сам (см. run_worker_first).
+    return env.ASSETS.fetch(request);
+  },
+} satisfies ExportedHandler<Env>;

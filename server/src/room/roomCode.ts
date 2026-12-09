@@ -1,14 +1,13 @@
-import { randomInt } from 'node:crypto';
+/** Сколько цифр в коде комнаты. Шесть: надиктовать ещё легко, а угадать чужую
+ *  комнату перебором уже нет — вариантов девятьсот тысяч, а не девять. */
+export const ROOM_CODE_DIGITS = 6;
 
-/** Код комнаты: четыре цифры, чтобы легко надиктовать. При исчерпании — пять. */
-export function generateRoomCode(taken: ReadonlySet<string>): string {
-  for (let attempt = 0; attempt < 500; attempt += 1) {
-    const code = String(randomInt(1000, 10000));
-    if (!taken.has(code)) return code;
-  }
-  for (let attempt = 0; attempt < 5000; attempt += 1) {
-    const code = String(randomInt(10000, 100000));
-    if (!taken.has(code)) return code;
-  }
-  throw new Error('Не удалось подобрать свободный код комнаты');
+/** Случайный код комнаты без ведущего нуля. Занят ли он, проверяет вызывающий. */
+export function generateRoomCode(): string {
+  const min = 10 ** (ROOM_CODE_DIGITS - 1);
+  const span = 9 * min;
+  const [random] = crypto.getRandomValues(new Uint32Array(1));
+  return String(min + ((random ?? 0) % span));
 }
+
+export const isRoomCode = (value: string): boolean => new RegExp(`^\\d{${ROOM_CODE_DIGITS}}$`).test(value);

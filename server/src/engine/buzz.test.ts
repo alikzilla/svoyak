@@ -3,7 +3,7 @@ import { DEFAULT_SETTINGS, type RoomState } from '@svoyak/shared';
 import { demoClassicPack } from '../packs/demo/classic.js';
 import { createRoomState } from './createRoom.js';
 import { reduce } from './reducer.js';
-import { adjustBuzzTime } from './buzz.js';
+import { adjustBuzzTime, graceWindowMs, JITTER_SLACK_MS } from './buzz.js';
 import { skipIntro } from './testing.js';
 
 const T0 = 100_000;
@@ -42,24 +42,93 @@ const buzz = (state: RoomState, playerId: string, atServerTime: number, received
   reduce(state, { type: 'BUZZ', playerId, atServerTime, receivedAt });
 
 describe('adjustBuzzTime', () => {
-  it('переводит метку клиента в серверное время по офсету', () => {
-    expect(
-      adjustBuzzTime({ clientTime: 1000, clockOffset: 500, minRtt: 40, receivedAt: 1520 }),
-    ).toBe(1500);
+  const OPEN = 10_000;
+
+  it('честная реакция становится меткой: открытие плюс время реакции', () => {
+    // Пинг 100 мс: кнопка загорелась через 50 мс, нажатие летело 50 мс.
+    expect(adjustBuzzTime({ reactionMs: 300, openedAt: OPEN, receivedAt: OPEN + 400, rttMs: 100 })).toBe(
+      OPEN + 300,
+    );
   });
 
-  it('метку из будущего зажимает моментом приёма пакета', () => {
-    expect(
-      adjustBuzzTime({ clientTime: 9000, clockOffset: 0, minRtt: 40, receivedAt: 1000 }),
-    ).toBe(1000);
+  it('медленный интернет не мешает: одинаковая реакция — одинаковая метка', () => {
+    const wifi = adjustBuzzTime({ reactionMs: 250, openedAt: OPEN, receivedAt: OPEN + 260, rttMs: 10 });
+    const lte = adjustBuzzTime({ reactionMs: 250, openedAt: OPEN, receivedAt: OPEN + 550, rttMs: 300 });
+    expect(wifi).toBe(lte);
   });
 
-  it('слишком старую метку зажимает правдоподобной границей', () => {
-    const receivedAt = 10_000;
-    const minRtt = 40;
-    const result = adjustBuzzTime({ clientTime: 0, clockOffset: 0, minRtt, receivedAt });
-    expect(result).toBeGreaterThan(receivedAt - 1000);
-    expect(result).toBeLessThanOrEqual(receivedAt);
+  it('реакция не может быть дольше, чем прошло на сервере', () => {
+    expect(adjustBuzzTime({ reactionMs: 5000, openedAt: OPEN, receivedAt: OPEN + 400, rttMs: 100 })).toBe(
+      OPEN + 400,
+    );
+  });
+
+  it('жулик с заниженной реакцией выигрывает не больше пинга и запаса', () => {
+    // Нажал через 600 мс после открытия, а прислал «реакция 0».
+    const receivedAt = OPEN + 600 + 50;
+    const result = adjustBuzzTime({ reactionMs: 0, openedAt: OPEN, receivedAt, rttMs: 50 });
+    expect(result).toBe(receivedAt - 50 - JITTER_SLACK_MS);
+  });
+
+  it('нажатие, когда кнопка на телефоне ещё не горела, — фальстарт', () => {
+    expect(adjustBuzzTime({ reactionMs: null, openedAt: OPEN, receivedAt: OPEN + 80, rttMs: 100 })).toBe('early');
+  });
+});
+
+describe('graceWindowMs', () => {
+  it('в одной квартире остаётся минимальным', () => {
+    expect(graceWindowMs([5, 8, 12])).toBe(150);
+  });
+
+  it('растягивается под самый медленный телефон', () => {
+    expect(graceWindowMs([20, 280])).toBe(380);
+  });
+
+  it('не бывает бесконечным', () => {
+    expect(graceWindowMs([5000])).toBe(600);
+  });
+});
+
+describe('нажатия с разным интернетом', () => {
+  it('быстрая реакция на медленном 4G побеждает медленную реакцию по Wi-Fi', () => {
+    const OPEN = T0 + 3000;
+    let state = openState();
+    // Вася по Wi-Fi (пинг 10): реакция 400 мс, нажатие дошло на 410-й мс.
+    const vasya = adjustBuzzTime({ reactionMs: 400, openedAt: OPEN, receivedAt: OPEN + 410, rttMs: 10 });
+    // Петя на 4G (пинг 300): реакция 300 мс, но дошло только на 600-й мс.
+    const petya = adjustBuzzTime({ reactionMs: 300, openedAt: OPEN, receivedAt: OPEN + 600, rttMs: 300 });
+    if (vasya === 'early' || petya === 'early') throw new Error('не фальстарт');
+
+    const grace = graceWindowMs([10, 300]);
+    state = reduce(state, { type: 'BUZZ', playerId: 'p1', atServerTime: vasya, receivedAt: OPEN + 410, graceMs: grace })
+      .state;
+    // Окно сбора открылось на Васе и ещё ждёт Петю.
+    expect(state.buzz.graceClosesAt).toBe(vasya + grace);
+    state = buzz(state, 'p2', petya, OPEN + 600).state;
+    state = reduce(state, { type: 'BUZZ_WINDOW_CLOSED', at: vasya + grace }).state;
+    expect(state.buzz.answeringPlayerId).toBe('p2');
+  });
+
+  it('нажатие до открытия, дошедшее после, блокирует, а не выигрывает', () => {
+    const OPEN = T0 + 3000;
+    const result = reduce(openState(), {
+      type: 'BUZZ',
+      playerId: 'p2',
+      atServerTime: OPEN + 40,
+      receivedAt: OPEN + 40,
+      early: true,
+    });
+    expect(result.state.buzz.candidates).toHaveLength(0);
+    expect(result.state.buzz.lockedUntil['p2']).toBe(OPEN + 40 + DEFAULT_SETTINGS.falseStartLockMs);
+  });
+
+  it('после неверного ответа реакция считается от повторного открытия', () => {
+    let state = openState();
+    state = buzz(state, 'p1', T0 + 3100, T0 + 3100).state;
+    state = reduce(state, { type: 'BUZZ_WINDOW_CLOSED', at: T0 + 3250 }).state;
+    state = reduce(state, { type: 'JUDGE', verdict: 'wrong', at: T0 + 9000 }).state;
+    expect(state.phase).toBe('buzzer_open');
+    expect(state.buzz.openedAt).toBe(T0 + 9000);
   });
 });
 

@@ -33,6 +33,7 @@ function PackListScreen() {
   const [error, setError] = useState<string | null>(null);
   const [report, setReport] = useState<ImportEntry[] | null>(null);
   const [busy, setBusy] = useState<'create' | 'json' | 'siq' | null>(null);
+  const [siqProgress, setSiqProgress] = useState<{ done: number; total: number } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const siqInput = useRef<HTMLInputElement>(null);
 
@@ -65,7 +66,11 @@ function PackListScreen() {
       </button>
       <button type="button" disabled={busy !== null} onClick={() => siqInput.current?.click()} className="ws-btn">
         {busy === 'siq' ? <Loader2 className="animate-spin" aria-hidden /> : <PackageOpen aria-hidden />}
-        {busy === 'siq' ? 'Разбираем архив…' : 'Импорт из SIGame'}
+        {busy !== 'siq'
+          ? 'Импорт из SIGame'
+          : siqProgress && siqProgress.total > 0
+            ? `Загружаем файлы: ${siqProgress.done} из ${siqProgress.total}`
+            : 'Разбираем архив…'}
       </button>
       <button type="button" disabled={busy !== null} onClick={create} className="ws-btn ws-btn-primary">
         <Plus aria-hidden />
@@ -83,7 +88,8 @@ function PackListScreen() {
           setBusy('siq');
           setError(null);
           setReport(null);
-          void importSiqFile(file)
+          setSiqProgress(null);
+          void importSiqFile(file, (done, total) => setSiqProgress({ done, total }))
             .then((result) => {
               setReport(result.report);
               reload();
@@ -91,7 +97,10 @@ function PackListScreen() {
             .catch((cause: unknown) =>
               setError(cause instanceof Error ? cause.message : 'Не удалось импортировать'),
             )
-            .finally(() => setBusy(null));
+            .finally(() => {
+              setBusy(null);
+              setSiqProgress(null);
+            });
         }}
       />
       <input

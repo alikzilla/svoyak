@@ -47,4 +47,13 @@ export class UndoStack {
   clear(): void {
     this.snapshots = [];
   }
+
+  /** Снимки для сохранения, от старых к новым. */
+  list(): RoomState[] {
+    return [...this.snapshots];
+  }
+
+  restore(snapshots: RoomState[]): void {
+    this.snapshots = snapshots.slice(-UNDO_DEPTH);
+  }
 }

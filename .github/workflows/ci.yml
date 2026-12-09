@@ -28,10 +28,15 @@ jobs:
       - name: Тесты
         run: npm test
 
-      # Паки в data/packs и их медиа в uploads/: вопрос работает вслух,
-      # медиа на месте, пак проходит проверку перед игрой.
+      # Встроенные паки в data/packs: вопрос работает вслух, пак проходит
+      # проверку перед игрой и попадает на сайт.
       - name: Паки
         run: npm run lint:packs
 
       - name: Сборка клиента
         run: npm run build
+
+      # Код для Cloudflare собирается так же, как при настоящем деплое,
+      # только никуда не выкладывается.
+      - name: Сборка для Cloudflare
+        run: npx wrangler deploy --dry-run --outdir .wrangler/dry-run

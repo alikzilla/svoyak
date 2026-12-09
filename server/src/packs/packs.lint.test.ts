@@ -3,7 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Pack, Question } from '@svoyak/shared';
 import { hasErrors, validatePack } from '@svoyak/shared';
-import { PACKS_DIR, UPLOADS_DIR } from '../config.js';
+import { fileURLToPath } from 'node:url';
+import { SEED_PACKS } from '../worker/seed.js';
+
+const PACKS_DIR = fileURLToPath(new URL('../../../data/packs/', import.meta.url));
 
 /** Проверка паков, которые лежат на диске и попадают в игру. Она появилась
  *  после разбора паков, распарсенных с ютуба: там 262 вопроса из 389 повторяли
@@ -53,7 +56,7 @@ const packs = load();
  *  «Что на картинке?» там повторяется законно, а ведущий вопрос не зачитывает,
  *  а показывает. Для них остаются общие проверки — играется ли и есть ли файлы. */
 const authored = packs.filter((entry) => entry.pack.source !== 'siq');
-/** Паки-заготовки для тестов собираются из кода (`npm run build:packs`) и живут
+/** Паки-заготовки для тестов собираются из кода (server/src/packs/demo) и живут
  *  по своим правилам: у них другая сетка и другое число финальных тем. */
 const content = packs.filter((entry) => entry.file.startsWith('pack-'));
 
@@ -94,16 +97,19 @@ describe('паки на диске', () => {
     expect(empty).toEqual([]);
   });
 
-  it.each(packs)('$file: медиа лежит на диске, а не только в ссылке', ({ pack }) => {
-    const missing: string[] = [];
-    for (const question of allQuestions(pack)) {
-      for (const media of [question.media, question.answerMedia]) {
-        if (!media || !media.src.startsWith('/uploads/')) continue;
-        const onDisk = path.join(UPLOADS_DIR, media.src.replace(/^\/uploads\//, ''));
-        if (!fs.existsSync(onDisk)) missing.push(media.src);
-      }
-    }
-    expect(missing).toEqual([]);
+  it.each(packs)('$file: встроенный пак обходится без загруженных файлов', ({ pack }) => {
+    // Встроенные паки попадают на сайт вместе с кодом, а картинки и звуки —
+    // только через редактор. Ссылка на /uploads здесь вела бы в пустоту.
+    const linked = allQuestions(pack)
+      .flatMap((question) => [question.media, question.answerMedia])
+      .filter((media) => media?.src.startsWith('/uploads/'))
+      .map((media) => media?.src);
+    expect(linked).toEqual([]);
+  });
+
+  it('каждый пак из data/packs попадает на сайт', () => {
+    const seeded = SEED_PACKS.map((pack) => pack.id).sort();
+    expect(seeded).toEqual(packs.map(({ pack }) => pack.id).sort());
   });
 });
 

@@ -13,6 +13,9 @@ export interface ClockPong {
   t0: number;
   /** Серверное время в момент ответа. */
   tServer: number;
+  /** Метка замера пинга: телефон сразу возвращает её в `clock:probe`, и сервер
+   *  по своим часам узнаёт время пути туда и обратно. Телефону в этом не верим. */
+  probe?: string;
 }
 
 /** Комнату можно создать целым паком (быстрый путь) либо рецептом из мастера. */
@@ -98,12 +101,9 @@ export interface BidPayload {
 }
 
 export interface BuzzPayload {
-  /** Локальная метка времени клиента в момент нажатия. */
-  clientTime: number;
-  /** Оценка смещения часов клиента относительно сервера (мс). */
-  clockOffset: number;
-  /** Минимальный измеренный RTT, мс. */
-  minRtt: number;
+  /** Сколько миллисекунд прошло от того, как кнопка загорелась на этом
+   *  телефоне, до нажатия. null — кнопка на телефоне ещё не горела. */
+  reactionMs: number | null;
 }
 
 export interface FinalRemoveThemePayload {
@@ -154,6 +154,8 @@ export type SoundId =
 
 export interface ClientToServerEvents {
   'clock:ping': (payload: { t0: number }, ack: (pong: ClockPong) => void) => void;
+  /** Ответ на замер пинга из `ClockPong.probe`. Без подтверждения. */
+  'clock:probe': (payload: { probe: string }) => void;
 
   'room:create': (payload: CreateRoomPayload, ack: Ack<CreateRoomResult>) => void;
   'room:join': (payload: JoinRoomPayload, ack: Ack<JoinRoomResult>) => void;

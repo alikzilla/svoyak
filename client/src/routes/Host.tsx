@@ -101,8 +101,7 @@ function SetupScreen({ connected, closed }: { connected: boolean; closed: boolea
             </Link>
           }
         >
-          Создайте пак в редакторе, импортируйте файл SIGame (.siq) или выполните{' '}
-          <code className="bg-ws-sunken rounded px-1 py-0.5 text-[0.8125rem]">npm run build:packs</code>.
+          Создайте пак в редакторе или импортируйте файл SIGame (.siq).
         </EmptyState>
       ) : (
         <SetupForm packs={packs} games={games} connected={connected} onError={setError} />

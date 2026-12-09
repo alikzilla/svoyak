@@ -4,6 +4,7 @@ import { createBrowserRouter, RouterProvider } from 'react-router-dom';
 import './design/fonts.js';
 import './index.css';
 import { RouteError } from './ui/RouteError.js';
+import { HostGate } from './ui/HostGate.js';
 
 // Каждый экран — свой чанк: телефон игрока не качает редактор, перетаскивание
 // и стиль-гид, которые ему никогда не понадобятся.
@@ -19,6 +20,8 @@ const History = lazy(() => import('./routes/History.js'));
 
 /** Пока чанк экрана грузится, виден фон страницы — без мигающих заглушек. */
 const page = (screen: ReactNode): ReactNode => <Suspense fallback={null}>{screen}</Suspense>;
+/** Экран ведущего: на сайте в интернете — за паролем. */
+const hostPage = (screen: ReactNode): ReactNode => page(<HostGate>{screen}</HostGate>);
 
 const router = createBrowserRouter([
   {
@@ -27,15 +30,15 @@ const router = createBrowserRouter([
     errorElement: <RouteError />,
     children: [
       { path: '/', element: page(<Landing />) },
-      { path: '/host', element: page(<Host />) },
+      { path: '/host', element: hostPage(<Host />) },
       { path: '/join', element: page(<Join />) },
       { path: '/play', element: page(<Play />) },
       { path: '/board', element: page(<Board />) },
-      { path: '/editor', element: page(<Editor />) },
-      { path: '/editor/:packId', element: page(<Editor />) },
-      { path: '/games', element: page(<Games />) },
+      { path: '/editor', element: hostPage(<Editor />) },
+      { path: '/editor/:packId', element: hostPage(<Editor />) },
+      { path: '/games', element: hostPage(<Games />) },
       { path: '/style', element: page(<Style />) },
-      { path: '/history', element: page(<History />) },
+      { path: '/history', element: hostPage(<History />) },
     ],
   },
 ]);

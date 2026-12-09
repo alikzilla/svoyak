@@ -1,8 +1,7 @@
 node_modules/
 dist/
 uploads/*
-data/rooms/
-data/history/
-data/games/
 *.log
 .DS_Store
+.wrangler/
+.dev.vars

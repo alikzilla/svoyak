@@ -1,20 +1,22 @@
 import { describe, it, expect } from 'vitest';
-import { generateRoomCode } from './roomCode.js';
+import { generateRoomCode, isRoomCode } from './roomCode.js';
 
 describe('generateRoomCode', () => {
-  it('по умолчанию выдаёт код из четырёх цифр', () => {
-    expect(generateRoomCode(new Set())).toMatch(/^\d{4}$/);
+  it('выдаёт код из шести цифр без ведущего нуля', () => {
+    for (let i = 0; i < 500; i += 1) expect(generateRoomCode()).toMatch(/^[1-9]\d{5}$/);
   });
 
-  it('не выдаёт уже занятый код', () => {
-    const taken = new Set<string>();
-    for (let i = 0; i < 200; i += 1) taken.add(generateRoomCode(taken));
-    expect(taken.size).toBe(200);
+  it('коды разные', () => {
+    const codes = new Set(Array.from({ length: 200 }, () => generateRoomCode()));
+    expect(codes.size).toBeGreaterThan(190);
   });
+});
 
-  it('переходит на пять цифр, когда четырёхзначные исчерпаны', () => {
-    const taken = new Set<string>();
-    for (let code = 1000; code <= 9999; code += 1) taken.add(String(code));
-    expect(generateRoomCode(taken)).toMatch(/^\d{5}$/);
+describe('isRoomCode', () => {
+  it('пропускает только шесть цифр', () => {
+    expect(isRoomCode('123456')).toBe(true);
+    expect(isRoomCode('1234')).toBe(false);
+    expect(isRoomCode('12345a')).toBe(false);
+    expect(isRoomCode('../../x')).toBe(false);
   });
 });
