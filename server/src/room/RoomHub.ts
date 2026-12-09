@@ -9,7 +9,7 @@ import type {
   RoomSettings,
   RoomState,
 } from '@svoyak/shared';
-import { DEFAULT_SETTINGS, REACTIONS, parseWireRequest } from '@svoyak/shared';
+import { DEFAULT_SETTINGS, REACTION_MIN_INTERVAL_MS, REACTIONS, parseWireRequest } from '@svoyak/shared';
 import { CLOSE_ROOM_GONE } from '@svoyak/shared';
 import type { Effect, GameAction } from '../engine/actions.js';
 import { adjustBuzzTime, graceWindowMs } from '../engine/buzz.js';
@@ -20,8 +20,6 @@ import { isValidPayload } from '../io/payloads.js';
 import { RoomRuntime, type RuntimeSnapshot, type TimerScheduler } from './RoomRuntime.js';
 
 const MAX_NAME_LENGTH = 20;
-/** Реакции — украшение, а не канал: чаще этого с одного телефона не пропускаем. */
-export const REACTION_MIN_INTERVAL_MS = 600;
 /** Сколько последних замеров пинга помним на соединение. */
 const RTT_SAMPLES = 10;
 /** Пинг, пока замеров ещё нет: типичный мобильный интернет. */

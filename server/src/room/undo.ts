@@ -57,3 +57,21 @@ export class UndoStack {
     this.snapshots = snapshots.slice(-UNDO_DEPTH);
   }
 }
+
+/**
+ * Что поменять в сохранённом стеке отмен. Строки сверяются по самим снимкам,
+ * а не по позиции: стек меняется только с концов (снизу уходит старый снимок,
+ * когда упёрлись в глубину; сверху — новый или снятый отменой). Сверка по
+ * позиции после сдвига переписывала бы весь стек — около сотни строк на
+ * каждое действие при бесплатных ста тысячах записей в сутки.
+ */
+export function planUndoWrites<T extends object>(
+  saved: ReadonlyArray<{ ref: T; seq: number }>,
+  next: readonly T[],
+): { remove: number[]; add: T[]; kept: Array<{ ref: T; seq: number }> } {
+  const wanted = new Set(next);
+  const kept = saved.filter((row) => wanted.has(row.ref));
+  const remove = saved.filter((row) => !wanted.has(row.ref)).map((row) => row.seq);
+  const have = new Set(kept.map((row) => row.ref));
+  return { remove, add: next.filter((ref) => !have.has(ref)), kept };
+}

@@ -4,6 +4,7 @@ import { CLOSE_ROOM_GONE, DEFAULT_SETTINGS, EMPTY_MODIFIER_PLAN } from '@svoyak/
 import type { GameAction } from '../engine/actions.js';
 import { RoomHub, type ConnectionData, type HubConnection } from '../room/RoomHub.js';
 import type { RuntimeSnapshot } from '../room/RoomRuntime.js';
+import { planUndoWrites } from '../room/undo.js';
 import { libraryOf, type Env } from './env.js';
 
 /** Комната живёт сутки с момента создания, потом стирается сама. */
@@ -56,6 +57,8 @@ export class RoomObject extends DurableObject<Env> {
   private savedPack: Pack | null = null;
   private savedUndo: UndoRow[] = [];
   private undoSeq = 0;
+  /** Последний записанный ждущий таймер: не переписываем строку без нужды. */
+  private savedPending: string | null = null;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -186,6 +189,7 @@ export class RoomObject extends DurableObject<Env> {
     const state = { ...(JSON.parse(stateJson) as Omit<RoomState, 'pack'>), pack } as RoomState;
     this.createdAt = state.createdAt;
     const pendingJson = this.getMeta('pending');
+    this.savedPending = pendingJson;
     const rows = this.sql.exec<{ seq: number; json: string }>('SELECT seq, json FROM undo ORDER BY seq').toArray();
     const undo = rows.map((row) => ({ ...(JSON.parse(row.json) as Omit<RoomState, 'pack'>), pack }) as RoomState);
 
@@ -222,19 +226,16 @@ export class RoomObject extends DurableObject<Env> {
       this.savedPack = pack;
     }
     this.setMeta('state', JSON.stringify(rest));
-    this.setMeta('pending', JSON.stringify(snapshot.pendingExpire));
-
-    let common = 0;
-    while (
-      common < this.savedUndo.length &&
-      common < snapshot.undo.length &&
-      this.savedUndo[common]?.ref === snapshot.undo[common]
-    ) {
-      common += 1;
+    const pending = JSON.stringify(snapshot.pendingExpire);
+    if (pending !== this.savedPending) {
+      this.setMeta('pending', pending);
+      this.savedPending = pending;
     }
-    for (const row of this.savedUndo.slice(common)) this.sql.exec('DELETE FROM undo WHERE seq = ?', row.seq);
-    const kept = this.savedUndo.slice(0, common);
-    for (const ref of snapshot.undo.slice(common)) {
+
+    const plan = planUndoWrites(this.savedUndo, snapshot.undo);
+    for (const seq of plan.remove) this.sql.exec('DELETE FROM undo WHERE seq = ?', seq);
+    const kept = plan.kept;
+    for (const ref of plan.add) {
       const { pack: _pack, ...undoRest } = ref;
       this.undoSeq += 1;
       this.sql.exec('INSERT INTO undo (seq, json) VALUES (?, ?)', this.undoSeq, JSON.stringify(undoRest));
@@ -247,6 +248,7 @@ export class RoomObject extends DurableObject<Env> {
     this.sql.exec('DELETE FROM meta');
     this.sql.exec('DELETE FROM undo');
     this.savedPack = null;
+    this.savedPending = null;
     this.savedUndo = [];
     this.undoSeq = 0;
     void this.ctx.storage.deleteAlarm();

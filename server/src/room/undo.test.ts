@@ -3,6 +3,7 @@ import { DEFAULT_SETTINGS } from '@svoyak/shared';
 import { demoClassicPack } from '../packs/demo/classic.js';
 import { createRoomState } from '../engine/createRoom.js';
 import { RoomRuntime } from './RoomRuntime.js';
+import { planUndoWrites, UNDO_DEPTH } from './undo.js';
 
 function runtime(): RoomRuntime {
   const state = createRoomState({
@@ -157,5 +158,38 @@ describe('отмена не трогает состав комнаты', () => {
       .find((theme) => theme.id === firstTheme.id)
       ?.cells.find((item) => item.questionId === firstQuestion.id);
     expect(cell?.played).toBe(false);
+  });
+});
+
+describe('planUndoWrites — что дописать и стереть в хранилище стека отмен', () => {
+  const snap = (): object => ({});
+
+  it('новое действие: одна вставка, без удалений', () => {
+    const [a, b, c] = [snap(), snap(), snap()];
+    const saved = [{ ref: a, seq: 1 }, { ref: b, seq: 2 }];
+    expect(planUndoWrites(saved, [a, b, c])).toEqual({ remove: [], add: [c], kept: saved });
+  });
+
+  it('стек упёрся в глубину и сдвинулся: стираем один старый снимок, а не весь стек', () => {
+    const refs = Array.from({ length: UNDO_DEPTH + 1 }, snap);
+    const saved = refs.slice(0, UNDO_DEPTH).map((ref, index) => ({ ref, seq: index + 1 }));
+    const plan = planUndoWrites(saved, refs.slice(1));
+    expect(plan.remove).toEqual([1]);
+    expect(plan.add).toEqual([refs[UNDO_DEPTH]]);
+    expect(plan.kept).toHaveLength(UNDO_DEPTH - 1);
+  });
+
+  it('отмена: стираем только верхний снимок', () => {
+    const [a, b] = [snap(), snap()];
+    expect(planUndoWrites([{ ref: a, seq: 1 }, { ref: b, seq: 2 }], [a])).toEqual({
+      remove: [2],
+      add: [],
+      kept: [{ ref: a, seq: 1 }],
+    });
+  });
+
+  it('стек очищен: стираем всё', () => {
+    const [a, b] = [snap(), snap()];
+    expect(planUndoWrites([{ ref: a, seq: 1 }, { ref: b, seq: 2 }], []).remove).toEqual([1, 2]);
   });
 });

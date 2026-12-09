@@ -243,7 +243,7 @@ class RoomSocket {
   private setConnected(value: boolean): void {
     if (this.connected === value) return;
     this.connected = value;
-    if (!value) this.dispatch('disconnect');
+    this.dispatch(value ? 'connect' : 'disconnect');
   }
 
   private scheduleReconnect(): void {

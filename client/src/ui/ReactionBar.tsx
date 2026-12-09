@@ -1,15 +1,20 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { REACTIONS, type Reaction } from '@svoyak/shared';
+import { REACTION_MIN_INTERVAL_MS, REACTIONS, type Reaction } from '@svoyak/shared';
 import { ask } from '../net/socket.js';
 
-/** Ряд реакций на телефоне. Сервер всё равно режет частые нажатия,
- *  а здесь кнопка просто коротко подпрыгивает, чтобы нажатие ощущалось. */
+/** Ряд реакций на телефоне. Кнопка подпрыгивает на каждое нажатие, а на
+ *  сервер уходят не чаще, чем он их пропускает: лишние он бы всё равно
+ *  выбросил, но каждое сообщение съедает суточный лимит. */
 export function ReactionBar() {
   const [last, setLast] = useState<{ emoji: Reaction; at: number } | null>(null);
+  const sentAt = useRef(0);
 
   const react = (emoji: Reaction): void => {
-    setLast({ emoji, at: Date.now() });
+    const now = Date.now();
+    setLast({ emoji, at: now });
+    if (now - sentAt.current < REACTION_MIN_INTERVAL_MS) return;
+    sentAt.current = now;
     void ask('player:react', { emoji });
   };
 

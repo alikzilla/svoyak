@@ -10,7 +10,14 @@ export interface ClockReading {
 }
 
 const SAMPLES = 10;
-const INTERVAL_MS = 2000;
+/** Первые замеры — часто, чтобы часы сошлись за секунды. */
+const FAST_MS = 2000;
+const FAST_SAMPLES = 5;
+/** Дальше — редко. Каждый замер — два сообщения в комнату, а бесплатные лимиты
+ *  Cloudflare считают их за сутки: при замере раз в 2 с десять экранов дают
+ *  ~36 000 сообщений в час. Лучший из десяти замеров по-прежнему покрывает
+ *  последние полторы минуты. */
+const SLOW_MS = 10_000;
 
 /** Синхронизация часов для честной кнопки: держим лучшее измерение из последних десяти. */
 export function useClock(): { read: () => ClockReading } {
@@ -30,9 +37,32 @@ export function useClock(): { read: () => ClockReading } {
       });
     };
 
-    ping();
-    const timer = setInterval(ping, INTERVAL_MS);
-    return () => clearInterval(timer);
+    let fastLeft = FAST_SAMPLES;
+    let timer: number | undefined;
+    const tick = (): void => {
+      ping();
+      fastLeft = Math.max(0, fastLeft - 1);
+      timer = window.setTimeout(tick, fastLeft > 0 ? FAST_MS : SLOW_MS);
+    };
+    // Новое соединение сервер мерит с нуля, а проснувшийся телефон мог сменить
+    // сеть: в обоих случаях снова несколько быстрых замеров.
+    const burst = (): void => {
+      window.clearTimeout(timer);
+      fastLeft = FAST_SAMPLES;
+      tick();
+    };
+    const onVisible = (): void => {
+      if (document.visibilityState === 'visible') burst();
+    };
+
+    tick();
+    socket.on('connect', burst);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearTimeout(timer);
+      socket.off('connect', burst);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, []);
 
   // Стабильная ссылка: общий экран читает часы из цикла анимации, и новая
