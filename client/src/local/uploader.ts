@@ -43,6 +43,29 @@ export function mediaTypeFor(name: string, type: string): string {
   return known ?? EXTRA_TYPES[extension] ?? 'application/octet-stream';
 }
 
+/**
+ * Что показать в «не загрузились»: исходные имена файлов из пака — в адресе
+ * заливки имя, которое выдал сервер, ведущему оно ничего не скажет. Одно имя
+ * в нескольких паках — с названием пака.
+ */
+export function failedNames(failed: string[], targets: UploadTarget[], titles: Map<string, string>): string[] {
+  const byUrl = new Map(targets.map((target) => [target.url, target]));
+  const found = failed.map((url) => byUrl.get(url));
+  const packsByName = new Map<string, Set<string>>();
+  for (const target of found) {
+    if (!target) continue;
+    const packs = packsByName.get(target.file) ?? new Set<string>();
+    packs.add(target.packId);
+    packsByName.set(target.file, packs);
+  }
+  return failed.map((url, index) => {
+    const target = found[index];
+    if (!target) return decodeURIComponent(url.slice(url.lastIndexOf('/') + 1));
+    if ((packsByName.get(target.file)?.size ?? 0) < 2) return target.file;
+    return `${target.file} («${titles.get(target.packId) ?? target.packId}»)`;
+  });
+}
+
 /** Пауза, которую обрывает отмена. false — отменили. */
 function pause(ms: number, signal: AbortSignal): Promise<boolean> {
   if (signal.aborted) return Promise.resolve(false);

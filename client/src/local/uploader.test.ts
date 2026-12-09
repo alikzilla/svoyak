@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { UploadTarget } from '@svoyak/shared';
-import { RoomGoneError, mediaTypeFor, runUploads, type UploadStatus } from './uploader';
+import { RoomGoneError, failedNames, mediaTypeFor, runUploads, type UploadStatus } from './uploader';
 
 const target = (file: string, space = 'tmp-1'): UploadTarget => ({ packId: 'p1', file, url: `/api/uploads/${space}/${file}` });
 
@@ -148,5 +148,24 @@ describe('тип файла для заливки', () => {
     expect(mediaTypeFor('a.jpeg', '')).toBe('image/jpeg');
     expect(mediaTypeFor('a.MP3', '')).toBe('audio/mpeg');
     expect(mediaTypeFor('a.bin', '')).toBe('application/octet-stream');
+  });
+});
+
+describe('что не загрузилось — по-человечески', () => {
+  it('показывает исходные имена, а не имена в облаке; одинаковые имена — с названием пака', () => {
+    const targets: UploadTarget[] = [
+      { packId: 'p1', file: 'кот.jpg', url: '/api/uploads/tmp-1/0f3a.jpg' },
+      { packId: 'p1', file: 'pic.png', url: '/api/uploads/tmp-1/9b1c.png' },
+      { packId: 'p2', file: 'pic.png', url: '/api/uploads/tmp-1/77aa.png' },
+      { packId: 'p2', file: 'ok.png', url: '/api/uploads/tmp-1/1234.png' },
+    ];
+    const titles = new Map([['p1', 'Первый'], ['p2', 'Второй']]);
+    expect(failedNames(['/api/uploads/tmp-1/0f3a.jpg'], targets, titles)).toEqual(['кот.jpg']);
+    expect(failedNames(['/api/uploads/tmp-1/9b1c.png', '/api/uploads/tmp-1/77aa.png'], targets, titles)).toEqual([
+      'pic.png («Первый»)',
+      'pic.png («Второй»)',
+    ]);
+    // Адрес, которого нет среди целей, не теряется молча.
+    expect(failedNames(['/api/uploads/tmp-1/zzz.png'], targets, titles)).toEqual(['zzz.png']);
   });
 });

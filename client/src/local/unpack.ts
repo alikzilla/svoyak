@@ -27,7 +27,9 @@ function uniqueName(raw: string, used: Set<string>): string {
   return name;
 }
 
-/** Читает .svoyak/.siq в память: пак со ссылками `media/<имя>` и его файлы. */
+/** Читает .svoyak/.siq в память: пак со ссылками `media/<имя>` и его файлы.
+ *  У пака из .siq своего id нет (разбор ставит заглушку) — здесь он пустой:
+ *  id выдаёт тот, кто знает, зачем пак открыт. */
 export function readArchive(
   name: string,
   bytes: Uint8Array,
@@ -58,7 +60,23 @@ export function readArchive(
     const next = item && renamed.get(item.src);
     if (item && next) slot.set({ ...item, src: next });
   }
-  return { pack, media, warnings };
+  return { pack: { ...pack, id: '' }, media, warnings };
+}
+
+/**
+ * Пак из файла только для этой игры («Открыть файл пака»). Без своего id
+ * (.siq) он получает id по содержимому файла: тот же файл после перезагрузки
+ * узнаётся, разные файлы не путаются.
+ */
+export async function readPackFile(
+  name: string,
+  bytes: Uint8Array,
+): Promise<{ pack: Pack; media: Array<{ name: string; bytes: Uint8Array }>; warnings: string[] }> {
+  const read = readArchive(name, bytes);
+  if (read.pack.id) return read;
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes as BufferSource));
+  const hex = Array.from(digest.subarray(0, 8), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return { ...read, pack: { ...read.pack, id: `siq-${hex}` } };
 }
 
 /** Распаковывает .svoyak/.siq из корня папки в отдельную папку пака. Архив не удаляется. */
@@ -72,7 +90,7 @@ export async function unpackArchive(
   const { media, warnings } = read;
   let pack = read.pack;
 
-  if (takenIds.has(pack.id)) pack = { ...pack, id: crypto.randomUUID() };
+  if (!pack.id || takenIds.has(pack.id)) pack = { ...pack, id: crypto.randomUUID() };
 
   const folder = await createLocalPackFolder(root, pack.title);
   try {

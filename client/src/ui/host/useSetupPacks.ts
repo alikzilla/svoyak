@@ -5,7 +5,7 @@ import { useLibrary } from '../../library/useLibrary.js';
 import { grantAccess } from '../../local/folder.js';
 import { mediaSizeKey, neededLocalMedia } from '../../local/gameMedia.js';
 import { listLocalMedia, readLocalPack } from '../../local/localPacks.js';
-import { readArchive } from '../../local/unpack.js';
+import { readPackFile } from '../../local/unpack.js';
 import type { MemoryFiles, UploadSource } from '../../local/useUploads.js';
 
 /** Пак из «Открыть файл пака»: только для этой игры, живёт в памяти вкладки. */
@@ -81,7 +81,7 @@ export function useSetupPacks() {
 
   /** Открывает .svoyak/.siq для этой игры. Возвращает id пака. */
   const openFile = async (file: File): Promise<string> => {
-    const { pack, media } = readArchive(file.name, new Uint8Array(await file.arrayBuffer()));
+    const { pack, media } = await readPackFile(file.name, new Uint8Array(await file.arrayBuffer()));
     const next: OpenedPack = {
       pack,
       summary: summarizePack(pack),

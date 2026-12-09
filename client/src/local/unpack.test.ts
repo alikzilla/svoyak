@@ -3,7 +3,7 @@ import { strToU8, zipSync } from 'fflate';
 import type { Pack } from '@svoyak/shared';
 import { listLocalMedia, readLocalPack } from './localPacks';
 import { memoryFs, putFile } from './testing/memoryFs';
-import { unpackArchive } from './unpack';
+import { readPackFile, unpackArchive } from './unpack';
 import { writeSvoyak } from './svoyakFile';
 
 const pack = (src?: string): Pack => ({
@@ -35,7 +35,24 @@ async function withArchive(bytes: Uint8Array, name = 'a.svoyak') {
   return root;
 }
 
+const siqBytes = (title = 'Пак'): Uint8Array =>
+  zipSync({
+    'content.xml': strToU8(
+      `<package name="${title}" version="4" xmlns="http://vladimirkhil.com/ngpackage/4.0"><rounds><round name="Р"><themes><theme name="Т"><questions><question price="100"><scenario><atom>Q</atom></scenario><right><answer>A</answer></right></question></questions></theme></themes></round></rounds></package>`,
+    ),
+  });
+
 describe('unpackArchive', () => {
+  it('.siq не оставляет заглушку siq-import: даже первая распаковка получает свой id', async () => {
+    const root = await withArchive(siqBytes(), 'c.siq');
+    const first = await unpackArchive(root, 'c.siq', new Set());
+    const second = await unpackArchive(root, 'c.siq', new Set());
+    expect(first.pack.id).not.toBe('siq-import');
+    expect(first.pack.id).not.toBe('');
+    expect(second.pack.id).not.toBe(first.pack.id);
+    expect((await readLocalPack(root, first.folder)).id).toBe(first.pack.id);
+  });
+
   it('id сохраняется без конфликта, меняется при конфликте', async () => {
     const blob = await writeSvoyak(pack('x/a.png'), [{ src: 'x/a.png', blob: new Blob(['abc']) }]);
     const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -77,5 +94,22 @@ describe('unpackArchive', () => {
     const media = result.pack.rounds[0]?.themes[0]?.questions[0]?.media;
     expect(media?.src).toBe('media/к.png');
     expect((await listLocalMedia(root, result.folder)).map((m) => m.name)).toEqual(['к.png']);
+  });
+});
+
+describe('readPackFile — пак из файла только для игры', () => {
+  it('.siq получает id по содержимому: тот же файл — тот же id, другой — другой', async () => {
+    const one = await readPackFile('a.siq', siqBytes('Один'));
+    const again = await readPackFile('копия.siq', siqBytes('Один'));
+    const other = await readPackFile('b.siq', siqBytes('Другой'));
+    expect(one.pack.id).toMatch(/^siq-[0-9a-f]{16}$/);
+    expect(again.pack.id).toBe(one.pack.id);
+    expect(other.pack.id).not.toBe(one.pack.id);
+  });
+
+  it('.svoyak сохраняет свой id', async () => {
+    const blob = await writeSvoyak(pack(), []);
+    const read = await readPackFile('a.svoyak', new Uint8Array(await blob.arrayBuffer()));
+    expect(read.pack.id).toBe('p1');
   });
 });

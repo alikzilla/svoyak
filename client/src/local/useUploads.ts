@@ -2,7 +2,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import type { UploadTarget } from '@svoyak/shared';
 import { getFolderState, grantAccess } from './folder.js';
 import { readLocalMedia } from './localPacks.js';
-import { readArchive } from './unpack.js';
+import { readPackFile } from './unpack.js';
 import { RoomGoneError, boardSrc, mediaTypeFor, runUploads, type UploadStatus } from './uploader.js';
 
 /** Откуда брать файлы пака: папка внутри библиотеки или файл, открытый в этой вкладке. */
@@ -45,9 +45,25 @@ export interface UploadsState {
   needs: UploadNeeds | null;
   /** Почему остановились или что пошло не так. */
   message: string | null;
+  /** Что заливаем — чтобы назвать файл его исходным именем. */
+  targets: UploadTarget[];
+  /** Названия паков по id. */
+  titles: Map<string, string>;
 }
 
-const IDLE: UploadsState = { code: null, local: false, status: null, phase: 'idle', needs: null, message: null };
+const IDLE: UploadsState = {
+  code: null,
+  local: false,
+  status: null,
+  phase: 'idle',
+  needs: null,
+  message: null,
+  targets: [],
+  titles: new Map(),
+};
+
+const titlesOf = (current: UploadRecord): Map<string, string> =>
+  new Map(current.sources.map((source) => [source.packId, source.title ?? source.packId]));
 const PREFIX = 'svoyak:uploads:';
 const ROOM_GONE = 'Комната уже закрыта';
 
@@ -281,7 +297,16 @@ export function startUploads(input: {
   already = new Set();
   pruneRecords(input.code);
   saveRecord(record);
-  set({ code: input.code, local: true, status: statusFor(record, already), phase: 'running', needs: null, message: null });
+  set({
+    code: input.code,
+    local: true,
+    status: statusFor(record, already),
+    phase: 'running',
+    needs: null,
+    message: null,
+    targets: record.uploads,
+    titles: titlesOf(record),
+  });
   if (input.uploads.length === 0) set({ phase: 'finished' });
   else void run();
 }
@@ -299,7 +324,16 @@ function resume(code: string): void {
     set({ ...IDLE, code });
     return;
   }
-  set({ code, local: true, status: statusFor(record, already), phase: 'checking', needs: null, message: null });
+  set({
+    code,
+    local: true,
+    status: statusFor(record, already),
+    phase: 'checking',
+    needs: null,
+    message: null,
+    targets: record.uploads,
+    titles: titlesOf(record),
+  });
   void prepare();
 }
 
@@ -326,7 +360,7 @@ export const uploadActions = {
   async openPackFile(file: File): Promise<void> {
     const wanted = state.needs?.files ?? [];
     try {
-      const { pack, media } = readArchive(file.name, new Uint8Array(await file.arrayBuffer()));
+      const { pack, media } = await readPackFile(file.name, new Uint8Array(await file.arrayBuffer()));
       if (!wanted.some((source) => source.packId === pack.id)) {
         const names = wanted.map((source) => `«${source.title ?? source.packId}»`).join(', ');
         set({ message: `Это другой пак — нужен ${names}` });

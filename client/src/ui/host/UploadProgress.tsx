@@ -1,9 +1,8 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { CheckCircle2, FolderOpen, Loader2, RefreshCw, Unlock } from 'lucide-react';
+import { failedNames } from '../../local/uploader.js';
 import { uploadActions, useUploadsState, type UploadsState } from '../../local/useUploads.js';
 import { Notice } from '../../workspace/ui.js';
-
-const fileName = (url: string): string => decodeURIComponent(url.slice(url.lastIndexOf('/') + 1));
 
 /** Что мешает заливке и что с этим сделать. null — ничего не мешает. */
 function UploadAlerts({ uploads }: { uploads: UploadsState }) {
@@ -107,7 +106,7 @@ function UploadAlerts({ uploads }: { uploads: UploadsState }) {
           )
         }
       >
-        не загрузились: {status.failed.map(fileName).join(', ')}
+        не загрузились: {failedNames(status.failed, uploads.targets, uploads.titles).join(', ')}
       </Notice>,
     );
   }
