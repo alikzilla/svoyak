@@ -130,6 +130,41 @@ describe('REST редактора', () => {
   });
 });
 
+describe('перенос в облако целиком', () => {
+  const importPack = (pack: unknown) =>
+    fetch(`${base}/api/packs/import`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ pack }),
+    });
+
+  it('import keeps id', async () => {
+    const local: Pack = { ...(await createPack('Локальный')), id: 'local-pack-7' };
+    const response = await importPack(local);
+    expect(response.status).toBe(201);
+    const body = (await response.json()) as PackResponse;
+    expect(body.pack.id).toBe('local-pack-7');
+    expect(body.pack.createdAt).toBe(local.createdAt);
+
+    const read = await fetch(`${base}/api/packs/local-pack-7`);
+    expect(read.status).toBe(200);
+  });
+
+  it('import 409 on existing id', async () => {
+    const existing = await createPack('Уже в облаке');
+    const response = await importPack(existing);
+    expect(response.status).toBe(409);
+    const body = (await response.json()) as { error: string };
+    expect(body.error).toBe('Такой пак уже в облаке');
+  });
+
+  it('import 400 on unsafe id', async () => {
+    const pack = await createPack('Опасный');
+    const response = await importPack({ ...pack, id: '../x' });
+    expect(response.status).toBe(400);
+  });
+});
+
 describe('загрузка медиа', () => {
   const upload = (packId: string, type: string, body: Uint8Array | string) =>
     fetch(`${base}/api/packs/${packId}/media`, { method: 'PUT', headers: { 'content-type': type }, body });

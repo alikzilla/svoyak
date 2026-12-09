@@ -273,6 +273,23 @@ async function packsRoute(
     return error(405, 'Метод не поддерживается');
   }
 
+  // Перенос «В облако»: пак приходит целиком, с готовым id. Ветка до проверки адреса,
+  // иначе `import` сочли бы обычным идентификатором пака.
+  if (id === 'import' && method === 'POST') {
+    const body = await readJson(request);
+    const incoming =
+      typeof body === 'object' && body !== null && 'pack' in body ? (body.pack as Pack) : null;
+    if (!incoming || typeof incoming !== 'object') return error(400, 'Ожидается объект пака');
+    if (typeof incoming.id !== 'string' || !isSafeId(incoming.id)) return error(400, 'Некорректный идентификатор пака');
+    if (!Array.isArray(incoming.rounds) || typeof incoming.final !== 'object' || incoming.final === null) {
+      return error(400, 'Пак должен содержать раунды и финал');
+    }
+    if (await library.getPack(incoming.id)) return error(409, 'Такой пак уже в облаке');
+    const pack: Pack = { ...incoming, updatedAt: Date.now() };
+    await library.savePack(pack);
+    return json(201, { pack });
+  }
+
   if (!isSafeId(id)) return error(404, 'Пак не найден');
 
   if (sub === 'media') {
