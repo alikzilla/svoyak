@@ -229,34 +229,36 @@ export class Library {
   }
 
   /** Пак по рецепту, готовый к игре, или текст ошибки для ведущего. */
-  resolveRecipe(recipe: GameRecipe): Pack | string {
+  resolveRecipe(recipe: GameRecipe, lookup: PackLookup = this.getPack): Pack | string {
     let pack: Pack;
     try {
-      pack = buildPackFromRecipe(recipe, this.getPack);
+      pack = buildPackFromRecipe(recipe, lookup);
     } catch (cause) {
       return cause instanceof Error ? cause.message : 'Не удалось собрать игру';
     }
     return validatePlayable(pack);
   }
 
-  /** Пак и план модификаторов для новой комнаты. */
-  resolveSetup(request: SetupRequest): GameSetup | string {
+  /** Пак и план модификаторов для новой комнаты. `extra` — локальные паки
+   *  ведущего: ищутся раньше облачных, так что работает и смесь тех и других. */
+  resolveSetup(request: SetupRequest, extra: Pack[] = []): GameSetup | string {
+    const lookup: PackLookup = (id) => extra.find((pack) => pack.id === id) ?? this.getPack(id);
     if (request.gameId !== undefined) {
       const game = this.getGame(request.gameId);
       if (!game) return 'Игра не найдена';
-      if (!summarizeGame(game, this.getPack).playable) {
+      if (!summarizeGame(game, lookup).playable) {
         return 'В игре потерялись темы: откройте её и почините состав';
       }
-      const pack = this.resolveRecipe(game.recipe);
+      const pack = this.resolveRecipe(game.recipe, lookup);
       if (typeof pack === 'string') return pack;
       return { pack, modifierPlan: game.modifiers };
     }
     if (request.recipe) {
-      const pack = this.resolveRecipe(request.recipe);
+      const pack = this.resolveRecipe(request.recipe, lookup);
       return typeof pack === 'string' ? pack : { pack, modifierPlan: EMPTY_MODIFIER_PLAN };
     }
     if (request.packId !== undefined) {
-      const pack = this.getPack(request.packId);
+      const pack = lookup(request.packId);
       if (!pack) return 'Пак не найден';
       const playable = validatePlayable(pack);
       return typeof playable === 'string' ? playable : { pack: playable, modifierPlan: EMPTY_MODIFIER_PLAN };

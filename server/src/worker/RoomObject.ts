@@ -5,7 +5,7 @@ import type { GameAction } from '../engine/actions.js';
 import { RoomHub, type ConnectionData, type HubConnection } from '../room/RoomHub.js';
 import type { RuntimeSnapshot } from '../room/RoomRuntime.js';
 import { planUndoWrites } from '../room/undo.js';
-import { libraryOf, type Env } from './env.js';
+import { libraryOf, mediaOf, type Env } from './env.js';
 
 /** Комната живёт сутки с момента создания, потом стирается сама. */
 export const ROOM_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -20,6 +20,8 @@ export interface CreateRoomRequest {
   modifierCells: Record<string, ModifierKind>;
   modifierPlan: ModifierPlan;
   origin: string;
+  /** Временные пространства медиа локальных паков: стираются вместе с комнатой. */
+  tempSpaces?: string[];
 }
 
 interface UndoRow {
@@ -90,6 +92,9 @@ export class RoomObject extends DurableObject<Env> {
     this.erase();
     this.origin = request.origin;
     this.setMeta('origin', request.origin);
+    if (request.tempSpaces && request.tempSpaces.length > 0) {
+      this.setMeta('tempSpaces', JSON.stringify(request.tempSpaces));
+    }
     this.hub.create({
       code: request.code,
       hostToken: request.hostToken,
@@ -245,6 +250,7 @@ export class RoomObject extends DurableObject<Env> {
   }
 
   private erase(): void {
+    this.dropTempSpaces();
     this.sql.exec('DELETE FROM meta');
     this.sql.exec('DELETE FROM undo');
     this.savedPack = null;
@@ -252,6 +258,30 @@ export class RoomObject extends DurableObject<Env> {
     this.savedUndo = [];
     this.undoSeq = 0;
     void this.ctx.storage.deleteAlarm();
+  }
+
+  /** Стереть временные медиа локальных паков и вернуть их место. Стирание
+   *  идёт в фоне: `erase` синхронный, а упавшую уборку подберёт будильник
+   *  самого пространства. */
+  private dropTempSpaces(): void {
+    const raw = this.getMeta('tempSpaces');
+    if (!raw) return;
+    let spaces: unknown;
+    try {
+      spaces = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (!Array.isArray(spaces)) return;
+    for (const id of spaces) {
+      if (typeof id !== 'string') continue;
+      this.ctx.waitUntil(
+        (async () => {
+          await mediaOf(this.env, id).deleteAll();
+          await libraryOf(this.env).releaseSpace(id);
+        })().catch((cause: unknown) => console.error(`[room] уборка ${id}:`, cause)),
+      );
+    }
   }
 
   private expired(): boolean {

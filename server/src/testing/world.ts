@@ -181,12 +181,15 @@ export class FakeClient {
  * (`restart`), чтобы проверить, что она поднимается из сохранённого.
  */
 export class World {
-  readonly library = new Library(new MemoryStore());
+  readonly store = new MemoryStore();
+  readonly library = new Library(this.store);
   readonly results: unknown[] = [];
   /** Паки, чьи медиа сайт стёр. */
   readonly mediaDeleted: string[] = [];
   /** Загруженные файлы: `пак/имя` → тип. */
   readonly mediaPut = new Map<string, string>();
+  /** Временные пространства, отданные комнате: код → пространства. */
+  readonly tempSpaces = new Map<string, string[]>();
   private readonly rooms = new Map<string, RoomSlot>();
   password: string | undefined;
 
@@ -260,6 +263,10 @@ export class World {
           return size;
         },
         totalBytes: async () => 0,
+        list: async (spaceId) =>
+          [...this.mediaPut.keys()]
+            .filter((key) => key.startsWith(`${spaceId}/`))
+            .map((key) => key.slice(spaceId.length + 1)),
         deleteAll: async (packId) => {
           this.mediaDeleted.push(packId);
         },
@@ -271,7 +278,9 @@ export class World {
             const slot = this.slot(code);
             if (slot.hub.state) continue;
             const hostToken = crypto.randomUUID();
-            slot.hub.create({ ...room, code, hostToken });
+            const { tempSpaces, ...rest } = room;
+            slot.hub.create({ ...rest, code, hostToken });
+            if (tempSpaces) this.tempSpaces.set(code, tempSpaces);
             return { code, hostToken };
           }
         },

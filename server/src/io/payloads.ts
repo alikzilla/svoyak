@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS, type ClientToServerEvents, type Result } from '@svoyak/shared';
+import { DEFAULT_SETTINGS, MAX_MEDIA_BYTES, type ClientToServerEvents, type Result } from '@svoyak/shared';
 
 /**
  * Проверка входящих сокет-пакетов до обработчиков. Типы на клиенте — обещание,
@@ -40,6 +40,25 @@ const shape =
   (payload) =>
     isObject(payload) && Object.entries(fields).every(([key, field]) => field(payload[key]));
 
+const arrayOf =
+  (field: Field): Field =>
+  (value) =>
+    Array.isArray(value) && value.every(field);
+
+/** Локальный пак с устройства ведущего: глубже проверяет сборка и `validatePack`. */
+const localPack: Field = (value) =>
+  isObject(value) && id(value['id']) && Array.isArray(value['rounds']) && isObject(value['final']);
+
+/** Медиа локального пака: файлы больше 50 МБ клиент не присылает. */
+const localMediaFile: Field = (value) =>
+  isObject(value) &&
+  id(value['packId']) &&
+  id(value['file']) &&
+  typeof value['bytes'] === 'number' &&
+  Number.isInteger(value['bytes']) &&
+  value['bytes'] >= 0 &&
+  value['bytes'] <= MAX_MEDIA_BYTES;
+
 /** Частичные настройки комнаты: только известные ключи и только того же типа,
  *  что у значения по умолчанию. Числа — конечные и неотрицательные. */
 export const isSettingsPatch: Field = (value) => {
@@ -64,6 +83,8 @@ const PAYLOADS: Record<keyof ClientToServerEvents, Check | null> = {
     gameId: optional(id),
     recipe: optional(isObject),
     settings: optional(isSettingsPatch),
+    localPacks: optional(arrayOf(localPack)),
+    localMedia: optional(arrayOf(localMediaFile)),
   }),
   'room:join': shape({ code: id, name: text(MAX_ID) }),
   'room:rejoin': shape({ code: id, token: id, role: oneOf('host', 'player', 'board') }),

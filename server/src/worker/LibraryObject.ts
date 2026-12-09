@@ -107,8 +107,8 @@ export class LibraryObject extends DurableObject<Env> {
     return this.library.composition(game);
   }
 
-  resolveSetup(request: SetupRequest) {
-    return this.library.resolveSetup(request);
+  resolveSetup(request: SetupRequest, extra?: Pack[]) {
+    return this.library.resolveSetup(request, extra);
   }
 
   resolveRecipe(recipe: GameRecipe) {
