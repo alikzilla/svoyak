@@ -125,6 +125,10 @@ export interface FinalJudgePayload {
 /** Реакции с телефона на общий экран. Набор закрытый: сервер пропускает
  *  только эти значения, а не произвольный текст с телефона. */
 export const REACTIONS = ['😂', '🔥', '👏', '😱', '🤦', '🤔'] as const;
+/** Реакции — украшение, а не канал: чаще этого с одного телефона сервер не
+ *  пропускает, а телефон и не отправляет — каждое сообщение в комнату идёт в
+ *  суточный лимит Cloudflare. */
+export const REACTION_MIN_INTERVAL_MS = 600;
 export type Reaction = (typeof REACTIONS)[number];
 
 export interface ReactPayload {
