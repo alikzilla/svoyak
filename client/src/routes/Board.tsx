@@ -68,7 +68,7 @@ export default function Board() {
             value={draft}
             onChange={(event) => setDraft(event.target.value.replace(/\D/g, '').slice(0, 6))}
             inputMode="numeric"
-            placeholder="1234"
+            placeholder="123456"
             className="ink-border font-pop bg-card text-ink w-44 rounded-2xl px-4 py-3 text-center text-3xl font-black tabular-nums"
             style={{ boxShadow: '5px 5px 0 #1a1a1a' }}
           />

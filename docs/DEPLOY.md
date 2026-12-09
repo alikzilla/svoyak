@@ -6,6 +6,14 @@
 
 Понадобится 10–15 минут и аккаунт Cloudflare (тот же, где у вас сайт).
 
+> **Уже выложено.** Игра работает по адресу
+> <https://svoyak.nuspekovalihan.workers.dev>, пароль ведущего стоит.
+> Шаги ниже нужны, только чтобы выкладывать заново или подключить
+> автоматическую выкладку из GitHub.
+
+> **Важно:** пока не задан `HOST_PASSWORD`, редактор и паки открыты всем,
+> у кого есть ссылка. Ставьте пароль до первой выкладки или сразу вместе с ней.
+
 ## Шаг 1. Код должен быть в ветке `main`
 
 Cloudflare выкладывает то, что лежит в `main`. Если изменения ещё в
@@ -95,8 +103,12 @@ pull request — сначала влейте его на GitHub (кнопка **
 ```bash
 npm install
 npx wrangler login
+npx wrangler secret put HOST_PASSWORD   # сначала пароль — иначе редактор открыт
 npm run deploy
-npx wrangler secret put HOST_PASSWORD
 ```
+
+Пароль можно передать и вместе с первой выкладкой:
+`npm run deploy -- --secrets-file secrets.json`, где в `secrets.json`
+лежит `{"HOST_PASSWORD": "..."}` (файл не коммитьте).
 
 Живые логи сайта: `npx wrangler tail`.
