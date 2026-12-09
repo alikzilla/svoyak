@@ -1,0 +1,80 @@
+import { MAX_MEDIA_BYTES, type Pack } from '@svoyak/shared';
+import { eachMedia, readSiq } from '../editor/siq/readSiq';
+import { createLocalPackFolder, isSafeMediaName, removeLocalPack, stripControl, writeLocalMediaAs, writeLocalPack } from './localPacks';
+import { readSvoyak } from './svoyakFile';
+
+function safeName(raw: string): string {
+  const clean = stripControl(raw.replace(/[/\\]/g, '_')).replace(/^\.+/, '');
+  return isSafeMediaName(clean) ? clean : 'file';
+}
+
+function decoded(name: string): string {
+  try {
+    return decodeURIComponent(name);
+  } catch {
+    return name;
+  }
+}
+
+function uniqueName(raw: string, used: Set<string>): string {
+  const base = safeName(raw);
+  let name = base;
+  for (let n = 2; used.has(name.toLowerCase()); n++) {
+    const dot = base.lastIndexOf('.');
+    name = dot > 0 ? `${base.slice(0, dot)} (${n})${base.slice(dot)}` : `${base} (${n})`;
+  }
+  used.add(name.toLowerCase());
+  return name;
+}
+
+/** Распаковывает .svoyak/.siq из корня папки в отдельную папку пака. Архив не удаляется. */
+export async function unpackArchive(
+  root: FileSystemDirectoryHandle,
+  name: string,
+  takenIds: Set<string>,
+): Promise<{ folder: string; pack: Pack; warnings: string[] }> {
+  const file = await (await root.getFileHandle(name)).getFile();
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const warnings: string[] = [];
+  let pack: Pack;
+  const media: Array<{ name: string; bytes: Uint8Array }> = [];
+
+  if (/\.svoyak$/i.test(name)) {
+    const read = readSvoyak(bytes);
+    pack = read.pack;
+    for (const [path, data] of read.files) media.push({ name: path.slice('media/'.length), bytes: data });
+  } else {
+    const read = readSiq(bytes);
+    const error = read.report.find((entry) => entry.level === 'error');
+    if (error) throw new Error(error.message);
+    for (const entry of read.report) if (entry.level === 'warning') warnings.push(entry.message);
+    pack = read.pack;
+    const used = new Set<string>();
+    const renamed = new Map<string, string>();
+    for (const [src, data] of read.files) {
+      const written = uniqueName(decoded(src.slice(src.lastIndexOf('/') + 1)), used);
+      renamed.set(src, `media/${written}`);
+      media.push({ name: written, bytes: data.bytes });
+    }
+    for (const slot of eachMedia(pack)) {
+      const item = slot.get();
+      const next = item && renamed.get(item.src);
+      if (item && next) slot.set({ ...item, src: next });
+    }
+  }
+
+  if (takenIds.has(pack.id)) pack = { ...pack, id: crypto.randomUUID() };
+
+  const folder = await createLocalPackFolder(root, pack.title);
+  try {
+    for (const item of media) {
+      await writeLocalMediaAs(root, folder, item.name, new Blob([item.bytes as BlobPart]));
+      if (item.bytes.byteLength > MAX_MEDIA_BYTES) warnings.push(`«${item.name}» больше 50 МБ — в игре не покажется`);
+    }
+    await writeLocalPack(root, folder, pack);
+  } catch (error) {
+    await removeLocalPack(root, folder).catch(() => undefined);
+    throw error;
+  }
+  return { folder, pack, warnings };
+}

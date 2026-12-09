@@ -149,3 +149,31 @@ export async function pruneLocalMedia(root: FileSystemDirectoryHandle, folder: s
   }
   return removed;
 }
+
+/** Убирает управляющие символы из имени. */
+export const stripControl = (name: string): string => [...name].filter((char) => char.charCodeAt(0) >= 32).join('');
+
+/** Одно безопасное имя файла: не путь, не скрытый файл, не `..`. */
+export function isSafeMediaName(name: string): boolean {
+  return name.length > 0 && !/[/\\]/.test(name) && !name.startsWith('.') && ![...name].some((char) => char.charCodeAt(0) < 32);
+}
+
+/** Записывает медиа под заданным именем (для распаковки архивов). */
+export async function writeLocalMediaAs(
+  root: FileSystemDirectoryHandle,
+  folder: string,
+  name: string,
+  blob: Blob,
+): Promise<void> {
+  if (!isSafeMediaName(name)) throw new Error(`Недопустимое имя файла «${name}»`);
+  const dir = await (await root.getDirectoryHandle(folder)).getDirectoryHandle(MEDIA_DIR, { create: true });
+  const writable = await (await dir.getFileHandle(name, { create: true })).createWritable();
+  try {
+    await writable.write(blob);
+    await writable.close();
+  } catch (error) {
+    await writable.abort().catch(() => undefined);
+    await dir.removeEntry(name).catch(() => undefined);
+    throw error;
+  }
+}
