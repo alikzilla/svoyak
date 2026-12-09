@@ -1,5 +1,6 @@
 export * from './pack.js';
 export * from './recipe.js';
+export * from './compose.js';
 export * from './settings.js';
 export * from './state.js';
 export * from './events.js';

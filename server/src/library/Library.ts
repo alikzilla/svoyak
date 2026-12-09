@@ -8,19 +8,24 @@ import type {
   HistoryResponse,
   ModifierPlan,
   Pack,
+  PackLookup,
   PackSummary,
   RecipeResolution,
   ThemeRef,
 } from '@svoyak/shared';
-import { EMPTY_MODIFIER_PLAN, hasErrors, validatePack } from '@svoyak/shared';
+import {
+  EMPTY_MODIFIER_PLAN,
+  buildPackFromRecipe,
+  draftRecipe,
+  hasErrors,
+  resolveRecipe,
+  validatePack,
+} from '@svoyak/shared';
 import { hallOfFame } from '../engine/history.js';
-import { buildPackFromRecipe, draftRecipe, resolveRecipe } from '../packs/compose.js';
 import type { DocStore } from './store.js';
 
 /** Идентификатор приходит от клиента: только безопасные символы. */
 export const isSafeId = (id: string): boolean => /^[a-zA-Z0-9_-]{1,120}$/.test(id);
-
-export type PackLookup = (packId: string) => Pack | null;
 
 export function summarizePack(pack: Pack): PackSummary {
   const questionsCount = pack.rounds.reduce(

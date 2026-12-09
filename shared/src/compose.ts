@@ -1,15 +1,12 @@
+import type { Pack, Question, Round, Theme } from './pack.js';
 import type {
   ComposeRequest,
   ComposeResponse,
   GameRecipe,
-  Pack,
-  Question,
   RecipeResolution,
-  Round,
-  Theme,
   ThemeOption,
   ThemeRef,
-} from '@svoyak/shared';
+} from './recipe.js';
 
 /** Ищет пак по идентификатору. Отдельным параметром, чтобы сборку можно было
  *  проверить тестом без файлов на диске. */

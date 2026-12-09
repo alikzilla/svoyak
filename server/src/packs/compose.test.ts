@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import type { Pack } from '@svoyak/shared';
-import { buildPackFromRecipe, draftRecipe, resolveRecipe } from './compose.js';
+import { buildPackFromRecipe, draftRecipe, resolveRecipe, type Pack } from '@svoyak/shared';
 
 function packWith(id: string, themes: { id: string; title: string; prices: number[] }[]): Pack {
   return {
