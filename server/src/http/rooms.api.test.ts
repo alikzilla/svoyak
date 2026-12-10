@@ -53,6 +53,26 @@ describe('комната с локальными паками', () => {
     expect(sources).toContain('/uploads/missing/big.mp4');
   });
 
+  it('игра с локальным паком: без пака на устройстве — отказ, с ним — 201', async () => {
+    const world = new World();
+    const pack = localPack('loc-1');
+    const theme = pack.rounds[0]!.themes[0]!;
+    world.library.saveGame({
+      id: 'g-local',
+      title: 'С устройства',
+      createdAt: 1,
+      updatedAt: 1,
+      recipe: {
+        rounds: [[{ packId: 'loc-1', themeId: theme.id }]],
+        final: [{ packId: 'loc-1', themeId: pack.final.themes[0]!.id }],
+      },
+      modifiers: { perRound: 0, kinds: [] },
+    });
+    expect((await createRoom(world, { gameId: 'g-local' })).status).toBe(400);
+    const { status } = await createRoom(world, { gameId: 'g-local', localPacks: [pack], localMedia: [] });
+    expect(status).toBe(201);
+  });
+
   it('при нехватке места отвечает 413 и ничего не занимает', async () => {
     const world = new World();
     world.library.recordMedia('cloud-pack', STORAGE_BUDGET_BYTES - 1000);

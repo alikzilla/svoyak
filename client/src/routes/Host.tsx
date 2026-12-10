@@ -11,8 +11,9 @@ import type {
 } from '@svoyak/shared';
 import { DEFAULT_SETTINGS } from '@svoyak/shared';
 import { ask } from '../net/socket.js';
-import { cloudPackCache, fetchPacks } from '../net/gameApi.js';
-import { fetchGameComposition, listGames } from '../games/api.js';
+import { cloudPackCache, fetchPacks, type PackLoader } from '../net/gameApi.js';
+import { fetchGame, listGames } from '../games/api.js';
+import { missingHere, missingPackMessage, playableHere, resolveSavedRecipe } from '../games/localGames.js';
 import {
   CompositionView,
   PackChecklist,
@@ -212,15 +213,32 @@ function SetupForm({
   const composer = useComposer(packs, setRecipe, setup.loadPack);
   const { planLocal } = setup;
 
-  const playableGames = games.filter((game) => game.playable);
+  const playableGames = games.filter((game) => playableHere(game, localIds));
   const selectedGame = games.find((game) => game.id === gameId) ?? null;
+  const titles = new Map(packs.map((pack) => [pack.id, pack.title]));
+  // Рецепт выбранной игры нужен до создания комнаты: по нему считаются медиа с устройства.
+  const [savedRecipe, setSavedRecipe] = useState<GameRecipe | null>(null);
+  useEffect(() => {
+    let alive = true;
+    setSavedRecipe(null);
+    if (!gameId) return;
+    void fetchGame(gameId)
+      .then((game) => {
+        if (alive) setSavedRecipe(game.recipe);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [gameId]);
+  const activeRecipe = source === 'saved' ? savedRecipe : recipe;
 
   // Файлы больше 50 МБ в облако не попадут — сказать об этом до создания комнаты.
   useEffect(() => {
     let alive = true;
     setOversized([]);
-    if (source !== 'packs' || !recipe) return;
-    void planLocal(recipe)
+    if (!activeRecipe) return;
+    void planLocal(activeRecipe)
       .then((plan) => {
         if (alive) setOversized(plan?.oversized ?? []);
       })
@@ -228,7 +246,12 @@ function SetupForm({
     return () => {
       alive = false;
     };
-  }, [source, recipe, planLocal]);
+  }, [activeRecipe, planLocal]);
+
+  const recipeOf = (id: string): Promise<GameRecipe | null> =>
+    fetchGame(id)
+      .then((game) => game.recipe)
+      .catch(() => null);
 
   const createRoom = async (): Promise<void> => {
     const payload =
@@ -243,9 +266,10 @@ function SetupForm({
     setCreating(true);
     onError(null);
     let local: Awaited<ReturnType<typeof planLocal>> = null;
-    if (source === 'packs' && recipe) {
+    const planned = source === 'saved' ? selectedGame && (savedRecipe ?? (await recipeOf(selectedGame.id))) : recipe;
+    if (planned) {
       try {
-        local = await planLocal(recipe);
+        local = await planLocal(planned);
       } catch (cause) {
         setCreating(false);
         onError(cause instanceof Error ? `Не удалось прочитать пак с устройства: ${cause.message}` : 'Не удалось прочитать пак с устройства');
@@ -380,12 +404,12 @@ function SetupForm({
                         type="radio"
                         name="saved-game"
                         className="ws-check"
-                        disabled={!game.playable}
+                        disabled={!playableHere(game, localIds)}
                         checked={gameId === game.id}
                         onChange={() => setGameId(game.id)}
                       />
                       <span className="grid min-w-0 flex-1 gap-0.5">
-                        <span className={`text-[0.9375rem] font-medium ${game.playable ? '' : 'text-ws-faint'}`}>
+                        <span className={`text-[0.9375rem] font-medium ${playableHere(game, localIds) ? '' : 'text-ws-faint'}`}>
                           {game.title}
                         </span>
                         <span className="text-ws-faint num text-[0.8125rem]">
@@ -394,7 +418,14 @@ function SetupForm({
                           {game.modifiersPerRound > 0 && ` · модификаторов на раунд: ${game.modifiersPerRound}`}
                         </span>
                       </span>
-                      {!game.playable && <span className="ws-badge ws-badge-warn">состав потерялся</span>}
+                      {!playableHere(game, localIds) &&
+                        (missingHere(game, localIds).length > 0 ? (
+                          <span className="ws-badge ws-badge-warn">
+                            {missingPackMessage(missingHere(game, localIds), titles)}
+                          </span>
+                        ) : (
+                          <span className="ws-badge ws-badge-warn">состав потерялся</span>
+                        ))}
                     </label>
                   </li>
                 ))}
@@ -450,7 +481,7 @@ function SetupForm({
                 <p className="text-ws-soft text-sm">Собираем состав…</p>
               )
             ) : selectedGame ? (
-              <SavedComposition gameId={selectedGame.id} />
+              <SavedComposition gameId={selectedGame.id} loadPack={setup.loadPack} />
             ) : (
               <p className="text-ws-soft text-sm">Выберите игру слева — её состав появится здесь.</p>
             )}
@@ -478,7 +509,7 @@ function SetupForm({
   );
 }
 
-function SavedComposition({ gameId }: { gameId: string }) {
+function SavedComposition({ gameId, loadPack }: { gameId: string; loadPack: PackLoader }) {
   const [resolution, setResolution] = useState<RecipeResolution | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -486,7 +517,8 @@ function SavedComposition({ gameId }: { gameId: string }) {
     let alive = true;
     setResolution(null);
     setError(null);
-    void fetchGameComposition(gameId)
+    void fetchGame(gameId)
+      .then((game) => resolveSavedRecipe(game.recipe, loadPack))
       .then((next) => {
         if (alive) setResolution(next);
       })
@@ -496,7 +528,7 @@ function SavedComposition({ gameId }: { gameId: string }) {
     return () => {
       alive = false;
     };
-  }, [gameId]);
+  }, [gameId, loadPack]);
 
   if (error) return <Notice>{error}</Notice>;
   if (!resolution) return <p className="text-ws-soft text-sm">Загружаем состав…</p>;

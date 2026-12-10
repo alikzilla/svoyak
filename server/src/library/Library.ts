@@ -44,6 +44,9 @@ export function summarizeGame(game: Game, lookup: PackLookup): GameSummary {
   let missingRefs = 0;
   for (const ref of roundRefs) if (!resolves(ref, lookup, false)) missingRefs += 1;
   for (const ref of game.recipe.final) if (!resolves(ref, lookup, true)) missingRefs += 1;
+  const missingPackIds = [
+    ...new Set([...roundRefs, ...game.recipe.final].map((ref) => ref.packId).filter((id) => !lookup(id))),
+  ];
 
   return {
     id: game.id,
@@ -55,6 +58,7 @@ export function summarizeGame(game: Game, lookup: PackLookup): GameSummary {
     finalThemesCount: game.recipe.final.length,
     modifiersPerRound: game.modifiers.perRound,
     missingRefs,
+    missingPackIds,
     // Играть можно только целой игрой: потерянную тему ведущий должен увидеть
     // до гостей, а не обнаружить пустую клетку на доске.
     playable: missingRefs === 0 && roundRefs.length > 0 && game.recipe.final.length > 0,
