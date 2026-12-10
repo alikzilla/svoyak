@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Media } from '@svoyak/shared';
+import { retryDelay } from './mediaRetry.js';
 import { isMissingSrc } from '../local/mediaProblem.js';
 
 /** Где показываем медиа. От этого зависит, звучит оно или молчит.
@@ -18,9 +19,6 @@ const GAME_FRAME = 'ink-border overflow-hidden rounded-2xl bg-black/20';
 const HOST_FRAME = 'w-fit max-w-full overflow-hidden rounded-lg border border-ws-line bg-ws-sunken';
 const frame = (variant: Variant): string => (variant === 'host' ? HOST_FRAME : GAME_FRAME);
 
-/** Как часто пробуем снова, пока файл локального пака ещё не долетел до облака. */
-export const MEDIA_RETRY_MS = 3000;
-
 const isInternal = (src: string): boolean => src.startsWith('/');
 
 /**
@@ -37,24 +35,32 @@ function useMediaRetry(src: string): {
 } {
   const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);
+  /** Сколько раз файл не нашёлся: каждая свежая ошибка планирует ровно одну замену адреса. */
+  const [errors, setErrors] = useState(0);
 
   useEffect(() => {
     setAttempt(0);
     setFailed(false);
+    setErrors(0);
   }, [src]);
 
   useEffect(() => {
-    if (!failed) return;
-    const timer = setInterval(() => setAttempt((count) => count + 1), MEDIA_RETRY_MS);
-    return () => clearInterval(timer);
-  }, [failed, src]);
+    if (errors === 0) return;
+    // Адрес меняем только после новой ошибки: пока идёт загрузка, её не рвём.
+    const timer = setTimeout(() => setAttempt((count) => count + 1), retryDelay(attempt));
+    return () => clearTimeout(timer);
+    // attempt намеренно не в зависимостях: смена адреса не должна планировать следующую.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [errors, src]);
 
   const retrying = isInternal(src) && !isMissingSrc(src);
   return {
     src: attempt > 0 ? `${src}${src.includes('?') ? '&' : '?'}r=${attempt}` : src,
     waiting: retrying && failed,
     onError: () => {
-      if (retrying) setFailed(true);
+      if (!retrying) return;
+      setFailed(true);
+      setErrors((count) => count + 1);
     },
     onReady: () => setFailed(false),
   };
@@ -85,7 +91,9 @@ function ImageMedia({ media, variant, alt }: Required<QuestionMediaProps>) {
   return (
     <>
       {retry.waiting && <MediaNote missing={false} variant={variant} />}
-      <div className={`${frame(variant)} mx-auto grid place-items-center ${retry.waiting ? 'hidden' : ''}`}>
+      <div
+        className={`${frame(variant)} mx-auto grid place-items-center ${retry.waiting ? 'hidden' : ''}`}
+      >
         <img
           src={retry.src}
           alt={alt}
@@ -122,7 +130,7 @@ function VideoMedia({ media, variant }: Omit<QuestionMediaProps, 'alt'>) {
           ref={ref}
           src={retry.src}
           onError={retry.onError}
-          onLoadedData={retry.onReady}
+          onLoadedMetadata={retry.onReady}
           className={`${sizing(variant)} object-contain`}
           loop
           playsInline
@@ -152,7 +160,7 @@ function AudioMedia({ media, variant }: Omit<QuestionMediaProps, 'alt'>) {
           src={retry.src}
           controls
           onError={retry.onError}
-          onLoadedData={retry.onReady}
+          onLoadedMetadata={retry.onReady}
           className={`ml-auto h-9 max-w-full ${retry.waiting ? 'hidden' : ''}`}
         />
       </div>
@@ -169,8 +177,16 @@ function AudioMedia({ media, variant }: Omit<QuestionMediaProps, 'alt'>) {
   }
 
   return (
-    <div className={`${GAME_FRAME} relative mx-auto grid place-items-center bg-black/30 px-10 py-8`}>
-      <audio ref={ref} src={retry.src} loop onError={retry.onError} onLoadedData={retry.onReady} />
+    <div
+      className={`${GAME_FRAME} relative mx-auto grid place-items-center bg-black/30 px-10 py-8`}
+    >
+      <audio
+        ref={ref}
+        src={retry.src}
+        loop
+        onError={retry.onError}
+        onLoadedMetadata={retry.onReady}
+      />
       {retry.waiting ? (
         <span className="font-body font-bold opacity-70">Загружается…</span>
       ) : (
@@ -226,7 +242,11 @@ async function unmuteAndPlay(el: HTMLMediaElement | null): Promise<void> {
 
 /** Запускает медиа при появлении вопроса. Возвращает true, если звук заблокирован
  *  автополитикой браузера и нужен клик. */
-function useAutoplay(ref: { current: HTMLMediaElement | null }, src: string, startMuted: boolean): boolean {
+function useAutoplay(
+  ref: { current: HTMLMediaElement | null },
+  src: string,
+  startMuted: boolean,
+): boolean {
   const [blocked, setBlocked] = useState(false);
 
   useEffect(() => {
@@ -241,9 +261,14 @@ function useAutoplay(ref: { current: HTMLMediaElement | null }, src: string, sta
       if (cancelled || startMuted) return;
       // Со звуком нельзя — покажем картинку молча и попросим клик.
       el.muted = true;
-      void el.play().then(() => {
-        if (!cancelled) setBlocked(true);
-      });
+      void el
+        .play()
+        .then(() => {
+          if (!cancelled) setBlocked(true);
+        })
+        .catch(() => {
+          // файл ещё не залился — его догрузит повтор
+        });
     });
 
     return () => {
