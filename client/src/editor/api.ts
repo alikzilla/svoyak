@@ -8,7 +8,8 @@ async function json<T>(response: Response): Promise<T> {
       typeof body === 'object' && body !== null && 'error' in body && typeof body.error === 'string'
         ? body.error
         : `Ошибка ${response.status}`;
-    throw new Error(message);
+    // Код ответа — для тех, кому мало текста (перенос отличает 409 от прочих).
+    throw Object.assign(new Error(message), { status: response.status });
   }
   return (await response.json()) as T;
 }
@@ -38,6 +39,21 @@ export const savePack = async (pack: Pack): Promise<{ pack: Pack; issues: PackIs
       body: JSON.stringify({ pack }),
     }),
   );
+
+/** Перенос «В облако»: пак целиком, с его id. Уже есть такой — 409 «Такой пак уже в облаке». */
+export const importCloudPack = async (pack: Pack): Promise<Pack> => {
+  // Поле локального pack.json в облако не уходит.
+  const { format: _format, ...clean } = pack as Pack & { format?: unknown };
+  return (
+    await json<{ pack: Pack }>(
+      await fetch('/api/packs/import', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ pack: clean }),
+      }),
+    )
+  ).pack;
+};
 
 export const removePack = async (id: string): Promise<void> => {
   await json<{ ok: boolean }>(await fetch(`/api/packs/${id}`, { method: 'DELETE' }));

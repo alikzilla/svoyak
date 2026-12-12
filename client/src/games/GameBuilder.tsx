@@ -1,15 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, Shuffle } from 'lucide-react';
-import type { Game, GameRecipe, PackSummary, RecipeResolution } from '@svoyak/shared';
-import { composeGame } from '../net/gameApi.js';
+import type { Game, GameRecipe, Pack, PackSummary, RecipeResolution } from '@svoyak/shared';
+import { draftRecipe } from '@svoyak/shared';
+import type { PackLoader } from '../net/gameApi.js';
 import { CompositionView, PackChecklist, SizeControls } from '../ui/host/GameSetup.js';
 import { Notice } from '../workspace/ui.js';
-import { fetchGameComposition, saveGame } from './api.js';
+import { saveGame } from './api.js';
+import { resolveSavedRecipe } from './localGames.js';
 import { ModifierPicker } from './ModifierPicker.js';
 
 interface GameBuilderProps {
   game: Game;
   packs: PackSummary[];
+  /** Паки с этого устройства — с пометкой в списке. */
+  localIds: Set<string>;
+  loadPack: PackLoader;
   onSaved: (game: Game) => void;
   onClose: () => void;
 }
@@ -22,7 +27,7 @@ interface GameBuilderProps {
  *  «Пересобрать состав». Иначе переименование тихо перебрасывает темы (сервер
  *  без явного seed сам бросает кубик), а «Сохранить игру» затирает исходную
  *  сборку составом, который хост не просил. */
-export function GameBuilder({ game, packs, onSaved, onClose }: GameBuilderProps) {
+export function GameBuilder({ game, packs, localIds, loadPack, onSaved, onClose }: GameBuilderProps) {
   const [title, setTitle] = useState(game.title);
   const [selected, setSelected] = useState<string[]>([]);
   const [rounds, setRounds] = useState(Math.max(1, game.recipe.rounds.length || 2));
@@ -67,7 +72,7 @@ export function GameBuilder({ game, packs, onSaved, onClose }: GameBuilderProps)
     if (!hasSavedComposition) return;
     let cancelled = false;
     setBusy(true);
-    void fetchGameComposition(game.id)
+    void resolveSavedRecipe(game.recipe, loadPack)
       .then((resolution) => {
         if (!cancelled) setPreview(resolution);
       })
@@ -80,7 +85,7 @@ export function GameBuilder({ game, packs, onSaved, onClose }: GameBuilderProps)
     return () => {
       cancelled = true;
     };
-  }, [game.id, hasSavedComposition]);
+  }, [game.recipe, hasSavedComposition, loadPack]);
 
   const compose = useCallback(() => {
     if (selected.length === 0) {
@@ -88,7 +93,11 @@ export function GameBuilder({ game, packs, onSaved, onClose }: GameBuilderProps)
       return;
     }
     setBusy(true);
-    void composeGame({ packIds: selected, rounds, themesPerRound, finalThemes })
+    void Promise.all(selected.map(async (id) => [id, await loadPack(id)] as const))
+      .then((loaded) => {
+        const byId = new Map<string, Pack>(loaded);
+        return draftRecipe({ packIds: selected, rounds, themesPerRound, finalThemes }, (id) => byId.get(id) ?? null);
+      })
       .then((response) => {
         setRecipe(response.recipe);
         setPreview({ rounds: response.rounds, final: response.final });
@@ -97,7 +106,7 @@ export function GameBuilder({ game, packs, onSaved, onClose }: GameBuilderProps)
       })
       .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Не удалось собрать состав'))
       .finally(() => setBusy(false));
-  }, [selected, rounds, themesPerRound, finalThemes]);
+  }, [selected, rounds, themesPerRound, finalThemes, loadPack]);
 
   // Только для только что созданной игры: показать состав сразу.
   const autoComposed = useRef(false);
@@ -155,7 +164,7 @@ export function GameBuilder({ game, packs, onSaved, onClose }: GameBuilderProps)
               {packs.length === 0 ? (
                 <p className="text-ws-soft px-3 py-2 text-sm">Паков пока нет — соберите первый в редакторе.</p>
               ) : (
-                <PackChecklist packs={packs} selected={selected} onToggle={togglePack} />
+                <PackChecklist packs={packs} selected={selected} onToggle={togglePack} localIds={localIds} />
               )}
             </div>
           </section>

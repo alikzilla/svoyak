@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Check, ChevronRight, Copy, Library, Play, Undo2 } from 'lucide-react';
+import { Check, ChevronRight, Copy, FolderOpen, Library, Play, Undo2, Unlock } from 'lucide-react';
 import type {
   CreateRoomResult,
   GameRecipe,
@@ -11,8 +11,9 @@ import type {
 } from '@svoyak/shared';
 import { DEFAULT_SETTINGS } from '@svoyak/shared';
 import { ask } from '../net/socket.js';
-import { fetchPacks } from '../net/gameApi.js';
-import { fetchGameComposition, listGames } from '../games/api.js';
+import { cloudPackCache, fetchPacks, type PackLoader } from '../net/gameApi.js';
+import { fetchGame, listGames } from '../games/api.js';
+import { missingHere, missingPackMessage, playableHere, resolveSavedRecipe } from '../games/localGames.js';
 import {
   CompositionView,
   PackChecklist,
@@ -23,6 +24,9 @@ import {
   useComposer,
 } from '../ui/host/GameSetup.js';
 import { SettingsPanel } from '../ui/host/SettingsPanel.js';
+import { UploadProgress } from '../ui/host/UploadProgress.js';
+import { useSetupPacks } from '../ui/host/useSetupPacks.js';
+import { startUploads, useUploads, useUploadsState } from '../local/useUploads.js';
 import { saveSession } from '../net/session.js';
 import { useHostRoom } from '../net/useRoom.js';
 import { QrCode } from '../ui/QrCode.js';
@@ -41,6 +45,9 @@ import {
 
 export default function Host() {
   const { view, connected, closed } = useHostRoom();
+  // Заливка медиа паков с устройства живёт дольше экрана: докачка после
+  // перезагрузки, остановка — только с закрытием комнаты.
+  useUploads(view?.code ?? null, closed !== null);
 
   if (!view) return <SetupScreen connected={connected} closed={closed !== null} />;
   if (view.phase !== 'lobby') return <HostGame view={view} connected={connected} />;
@@ -50,18 +57,9 @@ export default function Host() {
 /* ── Новая игра ───────────────────────────────────────────────────────── */
 
 function SetupScreen({ connected, closed }: { connected: boolean; closed: boolean }) {
-  const [packs, setPacks] = useState<PackSummary[] | null>(null);
+  const setup = useSetupPacks();
   const [games, setGames] = useState<GameSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    void fetchPacks()
-      .then(setPacks)
-      .catch(() => {
-        setPacks([]);
-        setError('Не удалось загрузить список паков. Проверьте, что сервер запущен, и обновите страницу.');
-      });
-  }, []);
 
   useEffect(() => {
     // Сохранённые игры не критичны: при сбое просто не показываем их,
@@ -73,6 +71,12 @@ function SetupScreen({ connected, closed }: { connected: boolean; closed: boolea
         setError('Не удалось загрузить сохранённые игры — можно собрать игру из паков.');
       });
   }, []);
+
+  const openFile = (file: File): Promise<string | null> =>
+    setup.openFile(file).catch((cause: unknown) => {
+      setError(cause instanceof Error ? `Не удалось открыть файл: ${cause.message}` : 'Не удалось открыть файл');
+      return null;
+    });
 
   return (
     <Shell aside={<ConnectionStatus connected={connected} />}>
@@ -86,27 +90,85 @@ function SetupScreen({ connected, closed }: { connected: boolean; closed: boolea
         {closed && (
           <Notice tone="info">Прошлая комната закрыта. Соберите новую игру — код будет другой.</Notice>
         )}
+        {setup.cloudError && (
+          <Notice>Не удалось загрузить список паков из облака. Проверьте, что сервер запущен, и обновите страницу.</Notice>
+        )}
+        {setup.folder.status === 'needs-permission' && (
+          <Notice
+            tone="info"
+            action={
+              <button type="button" className="ws-btn ws-btn-sm" onClick={() => void setup.grantFolder()}>
+                <Unlock aria-hidden />
+                Открыть доступ
+              </button>
+            }
+          >
+            Паки с устройства лежат в папке «{setup.folder.name}» — браузер снова спрашивает доступ к ней.
+          </Notice>
+        )}
+        {setup.folderError && <Notice tone="warn">{setup.folderError}</Notice>}
         {error && <Notice>{error}</Notice>}
       </div>
 
-      {packs === null ? (
+      {setup.packs === null ? (
         <SetupSkeleton />
-      ) : packs.length === 0 ? (
+      ) : setup.packs.length === 0 ? (
         <EmptyState
           icon={<Library aria-hidden />}
           title="Паков пока нет"
           action={
-            <Link to="/editor" className="ws-btn ws-btn-primary no-underline">
-              Открыть редактор паков
-            </Link>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Link to="/editor" className="ws-btn ws-btn-primary no-underline">
+                Открыть редактор паков
+              </Link>
+              <OpenPackFile onFile={(file) => void openFile(file)} />
+            </div>
           }
         >
-          Создайте пак в редакторе или импортируйте файл SIGame (.siq).
+          Создайте пак в редакторе, импортируйте файл SIGame (.siq) или откройте файл пака, чтобы сыграть им
+          без сохранения.
         </EmptyState>
       ) : (
-        <SetupForm packs={packs} games={games} connected={connected} onError={setError} />
+        <SetupForm
+          packs={setup.packs}
+          localIds={setup.localIds}
+          games={games}
+          connected={connected}
+          onError={setError}
+          setup={setup}
+          openFile={openFile}
+        />
       )}
     </Shell>
+  );
+}
+
+/** Сыграть паком из файла (.svoyak/.siq), не сохраняя его: для браузеров без папки с паками. */
+function OpenPackFile({ onFile }: { onFile: (file: File) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => input.current?.click()}
+        className="ws-btn ws-btn-sm"
+        title="Сыграть паком из файла .svoyak или .siq — только в этой игре, без сохранения"
+      >
+        <FolderOpen aria-hidden />
+        Открыть файл пака
+      </button>
+      <input
+        ref={input}
+        type="file"
+        accept=".svoyak,.siq"
+        hidden
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = '';
+          if (file) onFile(file);
+        }}
+      />
+    </>
   );
 }
 
@@ -127,24 +189,69 @@ type Source = 'packs' | 'saved';
 
 function SetupForm({
   packs,
+  localIds,
   games,
   connected,
   onError,
+  setup,
+  openFile,
 }: {
   packs: PackSummary[];
+  localIds: Set<string>;
   games: GameSummary[];
   connected: boolean;
   onError: (message: string | null) => void;
+  setup: ReturnType<typeof useSetupPacks>;
+  openFile: (file: File) => Promise<string | null>;
 }) {
   const [source, setSource] = useState<Source>('packs');
   const [recipe, setRecipe] = useState<GameRecipe | null>(null);
   const [settings, setSettings] = useState<RoomSettings>(DEFAULT_SETTINGS);
   const [gameId, setGameId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-  const composer = useComposer(packs, setRecipe);
+  const [oversized, setOversized] = useState<string[]>([]);
+  const composer = useComposer(packs, setRecipe, setup.loadPack);
+  const { planLocal } = setup;
 
-  const playableGames = games.filter((game) => game.playable);
+  const playableGames = games.filter((game) => playableHere(game, localIds));
   const selectedGame = games.find((game) => game.id === gameId) ?? null;
+  const titles = new Map(packs.map((pack) => [pack.id, pack.title]));
+  // Рецепт выбранной игры нужен до создания комнаты: по нему считаются медиа с устройства.
+  const [savedRecipe, setSavedRecipe] = useState<GameRecipe | null>(null);
+  useEffect(() => {
+    let alive = true;
+    setSavedRecipe(null);
+    if (!gameId) return;
+    void fetchGame(gameId)
+      .then((game) => {
+        if (alive) setSavedRecipe(game.recipe);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [gameId]);
+  const activeRecipe = source === 'saved' ? savedRecipe : recipe;
+
+  // Файлы больше 50 МБ в облако не попадут — сказать об этом до создания комнаты.
+  useEffect(() => {
+    let alive = true;
+    setOversized([]);
+    if (!activeRecipe) return;
+    void planLocal(activeRecipe)
+      .then((plan) => {
+        if (alive) setOversized(plan?.oversized ?? []);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [activeRecipe, planLocal]);
+
+  const recipeOf = (id: string): Promise<GameRecipe | null> =>
+    fetchGame(id)
+      .then((game) => game.recipe)
+      .catch(() => null);
 
   const createRoom = async (): Promise<void> => {
     const payload =
@@ -158,11 +265,35 @@ function SetupForm({
     if (!payload) return;
     setCreating(true);
     onError(null);
-    const result = await ask<CreateRoomResult>('room:create', { ...payload, settings });
+    let local: Awaited<ReturnType<typeof planLocal>> = null;
+    const planned = source === 'saved' ? selectedGame && (savedRecipe ?? (await recipeOf(selectedGame.id))) : recipe;
+    if (planned) {
+      try {
+        local = await planLocal(planned);
+      } catch (cause) {
+        setCreating(false);
+        onError(cause instanceof Error ? `Не удалось прочитать пак с устройства: ${cause.message}` : 'Не удалось прочитать пак с устройства');
+        return;
+      }
+    }
+    const result = await ask<CreateRoomResult>('room:create', {
+      ...payload,
+      settings,
+      ...(local ? { localPacks: local.localPacks, localMedia: local.localMedia } : {}),
+    });
     setCreating(false);
     if (!result.ok) {
       onError(result.error);
       return;
+    }
+    if (local) {
+      startUploads({
+        code: result.data.code,
+        uploads: result.data.uploads ?? [],
+        sources: local.sources,
+        root: local.root,
+        memory: local.memory,
+      });
     }
     saveSession({ role: 'host', code: result.data.code, token: result.data.hostToken, playerId: null });
   };
@@ -223,9 +354,21 @@ function SetupForm({
                   <span className="text-ws-faint num ml-auto text-[0.8125rem]">
                     выбрано {composer.selected.length} из {packs.length}
                   </span>
+                  <OpenPackFile
+                    onFile={(file) =>
+                      void openFile(file).then((id) => {
+                        if (id && !composer.selected.includes(id)) composer.togglePack(id);
+                      })
+                    }
+                  />
                 </header>
                 <div className="px-3 py-2">
-                  <PackChecklist packs={packs} selected={composer.selected} onToggle={composer.togglePack} />
+                  <PackChecklist
+                    packs={packs}
+                    selected={composer.selected}
+                    onToggle={composer.togglePack}
+                    localIds={localIds}
+                  />
                 </div>
               </section>
 
@@ -261,12 +404,12 @@ function SetupForm({
                         type="radio"
                         name="saved-game"
                         className="ws-check"
-                        disabled={!game.playable}
+                        disabled={!playableHere(game, localIds)}
                         checked={gameId === game.id}
                         onChange={() => setGameId(game.id)}
                       />
                       <span className="grid min-w-0 flex-1 gap-0.5">
-                        <span className={`text-[0.9375rem] font-medium ${game.playable ? '' : 'text-ws-faint'}`}>
+                        <span className={`text-[0.9375rem] font-medium ${playableHere(game, localIds) ? '' : 'text-ws-faint'}`}>
                           {game.title}
                         </span>
                         <span className="text-ws-faint num text-[0.8125rem]">
@@ -275,7 +418,14 @@ function SetupForm({
                           {game.modifiersPerRound > 0 && ` · модификаторов на раунд: ${game.modifiersPerRound}`}
                         </span>
                       </span>
-                      {!game.playable && <span className="ws-badge ws-badge-warn">состав потерялся</span>}
+                      {!playableHere(game, localIds) &&
+                        (missingHere(game, localIds).length > 0 ? (
+                          <span className="ws-badge ws-badge-warn">
+                            {missingPackMessage(missingHere(game, localIds), titles)}
+                          </span>
+                        ) : (
+                          <span className="ws-badge ws-badge-warn">состав потерялся</span>
+                        ))}
                     </label>
                   </li>
                 ))}
@@ -331,11 +481,16 @@ function SetupForm({
                 <p className="text-ws-soft text-sm">Собираем состав…</p>
               )
             ) : selectedGame ? (
-              <SavedComposition gameId={selectedGame.id} />
+              <SavedComposition gameId={selectedGame.id} loadPack={setup.loadPack} />
             ) : (
               <p className="text-ws-soft text-sm">Выберите игру слева — её состав появится здесь.</p>
             )}
           </div>
+          {oversized.length > 0 && (
+            <div className="border-ws-line border-t p-4">
+              <Notice tone="warn">Эти файлы больше 50 МБ и в игре не покажутся: {oversized.join(', ')}</Notice>
+            </div>
+          )}
           <footer className="border-ws-line hidden gap-2 border-t p-4 lg:grid">
             {createButton}
             <p className="text-ws-faint text-center text-[0.8125rem]">
@@ -354,7 +509,7 @@ function SetupForm({
   );
 }
 
-function SavedComposition({ gameId }: { gameId: string }) {
+function SavedComposition({ gameId, loadPack }: { gameId: string; loadPack: PackLoader }) {
   const [resolution, setResolution] = useState<RecipeResolution | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -362,7 +517,8 @@ function SavedComposition({ gameId }: { gameId: string }) {
     let alive = true;
     setResolution(null);
     setError(null);
-    void fetchGameComposition(gameId)
+    void fetchGame(gameId)
+      .then((game) => resolveSavedRecipe(game.recipe, loadPack))
       .then((next) => {
         if (alive) setResolution(next);
       })
@@ -372,7 +528,7 @@ function SavedComposition({ gameId }: { gameId: string }) {
     return () => {
       alive = false;
     };
-  }, [gameId]);
+  }, [gameId, loadPack]);
 
   if (error) return <Notice>{error}</Notice>;
   if (!resolution) return <p className="text-ws-soft text-sm">Загружаем состав…</p>;
@@ -449,7 +605,8 @@ function LobbyScreen({
       </div>
 
       <div className="mt-6 grid gap-3">
-        <LobbyRecipe />
+        <UploadProgress />
+        <LobbyRecipe view={view} />
         <details className="ws-card ws-disclosure">
           <summary className="px-5 py-4">
             <ChevronRight size={18} className="ws-chevron text-ws-faint" aria-hidden />
@@ -517,8 +674,44 @@ function JoinCard({ code, joinUrl }: { code: string; joinUrl: string }) {
   );
 }
 
-/** Состав можно поменять, пока игроки сходятся: после старта поздно. */
-function LobbyRecipe() {
+type LobbyView = NonNullable<ReturnType<typeof useHostRoom>['view']>;
+
+/**
+ * Состав можно поменять, пока игроки сходятся: после старта поздно. Кроме игр
+ * с паками с устройства: в облако залиты медиа только выбранных тем, новая
+ * тема того же пака пришла бы без картинок.
+ */
+function LobbyRecipe({ view }: { view: LobbyView }) {
+  const uploads = useUploadsState();
+  if (uploads.local && uploads.code === view.code) return <LockedRecipe view={view} />;
+  return <EditableRecipe />;
+}
+
+function LockedRecipe({ view }: { view: LobbyView }) {
+  return (
+    <section className="ws-card" aria-label="Состав игры">
+      <header className="ws-card-head">
+        <h2 className="ws-card-title">Состав</h2>
+        <span className="text-ws-faint num ml-auto text-[0.8125rem]">
+          {view.roundsTotal} {roundsWord(view.roundsTotal)}
+        </span>
+      </header>
+      <div className="grid gap-2 p-4 sm:p-5">
+        <p className="text-ws-soft text-sm">
+          В игре есть паки с устройства — состав выбирается при создании комнаты.
+        </p>
+        {view.board.length > 0 && (
+          <p className="text-sm">
+            <span className="font-medium">{view.roundTitle || 'Первый раунд'}:</span>{' '}
+            {view.board.map((theme) => theme.title).join(' · ')}
+          </p>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function EditableRecipe() {
   const [packs, setPacks] = useState<PackSummary[] | null>(null);
   const [open, setOpen] = useState(false);
 
@@ -556,7 +749,8 @@ function LobbyRecipe() {
 function LobbyComposer({ packs, onApplied }: { packs: PackSummary[]; onApplied: () => void }) {
   const [draft, setDraft] = useState<GameRecipe | null>(null);
   const handleRecipe = useCallback((next: GameRecipe | null) => setDraft(next), []);
-  const composer = useComposer(packs, handleRecipe);
+  const loadPack = useMemo(() => cloudPackCache(), []);
+  const composer = useComposer(packs, handleRecipe, loadPack);
 
   return (
     <div className="grid items-start gap-6 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">

@@ -1,6 +1,9 @@
 import { DurableObject } from 'cloudflare:workers';
-import { MAX_MEDIA_BYTES } from '../http/api.js';
-import type { Env } from './env.js';
+import { MAX_MEDIA_BYTES, TEMP_SPACE_TTL_MS } from '@svoyak/shared';
+import { libraryOf, type Env } from './env.js';
+
+/** Временные пространства комнат с локальными паками. */
+const TEMP_PREFIX = 'tmp-';
 
 /** Файл режем на куски: строка SQLite в Durable Object — до 8 МБ. */
 const CHUNK_BYTES = 2 * 1024 * 1024;
@@ -36,6 +39,9 @@ export function parseRange(header: string | null, size: number): { start: number
  * Картинки, звук и видео одного пака. Бесплатный Cloudflare даёт хранилище
  * Durable Objects без привязки карты, поэтому файлы живут здесь, кусками в
  * SQLite. Отдаём с поддержкой Range: без неё Safari на iPhone не играет видео.
+ *
+ * Временное пространство комнаты (`tmp-…`) при первой записи ставит себе
+ * будильник и стирается само, если комната так и не убрала его за собой.
  */
 export class MediaObject extends DurableObject<Env> {
   private readonly sql: SqlStorage;
@@ -43,6 +49,13 @@ export class MediaObject extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
+    this.createTables();
+  }
+
+  /** Таблицы заново и после `deleteAll`: объект остаётся в памяти, а запросы
+   *  к пропавшей таблице падали бы вместо честного 404. */
+  private createTables(): void {
+    this.sql.exec('CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
     this.sql.exec(`CREATE TABLE IF NOT EXISTS files (
       name TEXT PRIMARY KEY,
       type TEXT NOT NULL,
@@ -57,9 +70,46 @@ export class MediaObject extends DurableObject<Env> {
     )`);
   }
 
+  /** Сколько байт занимают файлы пака. */
+  totalBytes(): number {
+    const row = this.sql.exec<{ total: number }>('SELECT COALESCE(SUM(size), 0) AS total FROM files').toArray()[0];
+    return row?.total ?? 0;
+  }
+
+  /** Имена файлов пространства: по ним ведущий докачивает недостающее. */
+  list(): string[] {
+    return this.sql.exec<{ name: string }>('SELECT name FROM files ORDER BY name').toArray().map((row) => row.name);
+  }
+
   /** Удалить все файлы пака. */
   async deleteAll(): Promise<void> {
+    await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
+    this.createTables();
+  }
+
+  /** Самоуничтожение временного пространства. */
+  override async alarm(): Promise<void> {
+    const spaceId = this.sql
+      .exec<{ value: string }>("SELECT value FROM meta WHERE key = 'spaceId'")
+      .toArray()[0]?.value;
+    if (!spaceId) return;
+    const library = libraryOf(this.env);
+    // Подстраховка: облачный пак с таким же именем не трогаем.
+    if ((await library.getPack(spaceId)) !== null) return;
+    await this.deleteAll();
+    await library.releaseSpace(spaceId);
+  }
+
+  /** Первая запись во временное пространство заводит будильник. */
+  private async armSelfDestruct(spaceId: string | null): Promise<void> {
+    if (!spaceId?.startsWith(TEMP_PREFIX)) return;
+    if ((await this.ctx.storage.getAlarm()) !== null) return;
+    this.sql.exec(
+      "INSERT INTO meta (key, value) VALUES ('spaceId', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+      spaceId,
+    );
+    await this.ctx.storage.setAlarm(Date.now() + TEMP_SPACE_TTL_MS);
   }
 
   override async fetch(request: Request): Promise<Response> {
@@ -108,12 +158,19 @@ export class MediaObject extends DurableObject<Env> {
       }
       flush();
     } catch (cause) {
+      // Куски прежней версии уже перезаписаны: без записи о файле список и
+      // докачка не сочтут его залитым, а отдача не выдаст обрывки.
       this.sql.exec('DELETE FROM chunks WHERE name = ?', name);
+      this.sql.exec('DELETE FROM files WHERE name = ?', name);
       return new Response(cause instanceof Error ? cause.message : 'Файл не принят', { status: 413 });
     }
 
+    // Прежний размер — в одном синхронном шаге с заменой: между ними другая запись не вклинится.
+    const previous =
+      this.sql.exec<{ size: number }>('SELECT size FROM files WHERE name = ?', name).toArray()[0]?.size ?? 0;
     this.sql.exec('INSERT OR REPLACE INTO files (name, type, size, chunks) VALUES (?, ?, ?, ?)', name, type, size, index);
-    return new Response(null, { status: 201 });
+    await this.armSelfDestruct(request.headers.get('x-space-id'));
+    return new Response(String(size), { status: 201, headers: { 'x-previous-bytes': String(previous) } });
   }
 
   private serve(name: string, request: Request): Response {
@@ -129,6 +186,10 @@ export class MediaObject extends DurableObject<Env> {
       // Имена файлов случайные и не меняются: браузер может хранить их вечно.
       'cache-control': 'public, max-age=31536000, immutable',
       etag: `"${name}"`,
+      // Файлы заливают пользователи: браузер не должен угадывать тип или
+      // исполнять, например, SVG со скриптом как страницу нашего сайта.
+      'x-content-type-options': 'nosniff',
+      'content-security-policy': 'sandbox',
     });
 
     if (request.headers.get('if-none-match') === `"${name}"`) return new Response(null, { status: 304, headers });

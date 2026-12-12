@@ -18,6 +18,14 @@ export interface ClockPong {
   probe?: string;
 }
 
+/** Медиа локального пака, которое войдёт в игру. */
+export interface LocalMediaFile {
+  packId: string;
+  /** Имя файла в папке `media/` пака. */
+  file: string;
+  bytes: number;
+}
+
 /** Комнату можно создать целым паком (быстрый путь) либо рецептом из мастера. */
 export interface CreateRoomPayload {
   packId?: string;
@@ -25,15 +33,30 @@ export interface CreateRoomPayload {
   /** Сохранённая игра: сервер сам достанет из неё состав. */
   gameId?: string;
   settings?: Partial<RoomSettings>;
+  /** Паки с устройства ведущего, целиком, с `src: "media/<файл>"`. Ищутся
+   *  раньше облачных — и для `packId`, и для рецепта. */
+  localPacks?: Pack[];
+  /** Только файлы тем, вошедших в игру, и только до `MAX_MEDIA_BYTES`. */
+  localMedia?: LocalMediaFile[];
 }
 
 export interface SetRecipePayload {
   recipe: GameRecipe;
 }
 
+/** Куда ведущему залить файл локального пака. */
+export interface UploadTarget {
+  packId: string;
+  file: string;
+  /** `/api/uploads/<spaceId>/<имя>`: имя в облаке выдаёт сервер, исходное — в `file`. */
+  url: string;
+}
+
 export interface CreateRoomResult {
   code: string;
   hostToken: string;
+  /** Есть, только если комната создана с локальными паками. */
+  uploads?: UploadTarget[];
 }
 
 export interface JoinRoomPayload {

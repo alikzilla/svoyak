@@ -18,10 +18,19 @@ function apiContext(env: Env): ApiContext {
       async put(packId, fileName, type, body) {
         const response = await mediaOf(env, packId).fetch(`https://media/${encodeURIComponent(fileName)}`, {
           method: 'PUT',
-          headers: { 'content-type': type },
+          // Объект не знает своего имени, а временному пространству оно нужно для самоуничтожения.
+          headers: { 'content-type': type, 'x-space-id': packId },
           body,
         });
-        if (!response.ok) throw new Error(await response.text());
+        const text = await response.text();
+        if (!response.ok) throw new Error(text);
+        return { bytes: Number(text) || 0, previousBytes: Number(response.headers.get('x-previous-bytes')) || 0 };
+      },
+      async totalBytes(spaceId) {
+        return mediaOf(env, spaceId).totalBytes();
+      },
+      async list(spaceId) {
+        return mediaOf(env, spaceId).list();
       },
       async deleteAll(packId) {
         await mediaOf(env, packId).deleteAll();

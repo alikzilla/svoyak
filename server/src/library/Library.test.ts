@@ -77,6 +77,19 @@ describe('игры в библиотеке', () => {
     expect(summary.playable).toBe(false);
   });
 
+  it('называет паки, которых не нашлось, — по одному разу', () => {
+    const broken = game({
+      recipe: {
+        rounds: [[{ packId: 'loc-1', themeId: 'a' }, { packId: 'loc-1', themeId: 'b' }]],
+        final: [{ packId: 'alpha', themeId: 'alpha-f1' }],
+      },
+    });
+    const summary = summarizeGame(broken, lookup);
+    expect(summary.missingPackIds).toEqual(['loc-1']);
+    expect(summary.playable).toBe(false);
+    expect(summarizeGame(game(), lookup).missingPackIds).toEqual([]);
+  });
+
   it('замечает ссылку на вырезанную тему', () => {
     const broken = game({
       recipe: {
@@ -139,5 +152,17 @@ describe('стартовые паки', () => {
   it('идентификатор с обходом каталога не читается', () => {
     const library = new Library(new MemoryStore());
     expect(library.getPack('../secret')).toBeNull();
+  });
+});
+
+describe('Library: журнал места', () => {
+  it('needsBackfill называет паки без записи в журнале', () => {
+    const library = new Library(new MemoryStore());
+    library.savePack(pack('a', ['t']));
+    library.savePack(pack('b', ['t']));
+    library.recordMedia('a', 10);
+    expect(library.needsBackfill()).toEqual(['b']);
+    library.recordMedia('b', 0);
+    expect(library.needsBackfill()).toEqual([]);
   });
 });

@@ -8,38 +8,28 @@ import type {
   HistoryResponse,
   ModifierPlan,
   Pack,
+  PackLookup,
   PackSummary,
   RecipeResolution,
+  StorageUsage,
   ThemeRef,
 } from '@svoyak/shared';
-import { EMPTY_MODIFIER_PLAN, hasErrors, validatePack } from '@svoyak/shared';
+import {
+  EMPTY_MODIFIER_PLAN,
+  buildPackFromRecipe,
+  collectMediaRefs,
+  summarizePack,
+  draftRecipe,
+  isSafeId,
+  resolveRecipe,
+  validatePack,
+} from '@svoyak/shared';
 import { hallOfFame } from '../engine/history.js';
-import { buildPackFromRecipe, draftRecipe, resolveRecipe } from '../packs/compose.js';
+import { StorageLedger } from './storage.js';
 import type { DocStore } from './store.js';
 
-/** Идентификатор приходит от клиента: только безопасные символы. */
-export const isSafeId = (id: string): boolean => /^[a-zA-Z0-9_-]{1,120}$/.test(id);
-
-export type PackLookup = (packId: string) => Pack | null;
-
-export function summarizePack(pack: Pack): PackSummary {
-  const questionsCount = pack.rounds.reduce(
-    (sum, round) => sum + round.themes.reduce((inner, theme) => inner + theme.questions.length, 0),
-    0,
-  );
-  return {
-    id: pack.id,
-    title: pack.title,
-    createdAt: pack.createdAt,
-    updatedAt: pack.updatedAt,
-    ...(pack.author !== undefined ? { author: pack.author } : {}),
-    ...(pack.description !== undefined ? { description: pack.description } : {}),
-    roundsCount: pack.rounds.length,
-    questionsCount,
-    finalThemesCount: pack.final.themes.length,
-    playable: !hasErrors(validatePack(pack)),
-  };
-}
+/** Идентификатор приходит от клиента: только безопасные символы (общая проверка в shared). */
+export { isSafeId };
 
 /** Резолвится ли ссылка: тема раунда ищется среди тем всех раундов пака,
  *  финальная — среди финальных. */
@@ -55,6 +45,9 @@ export function summarizeGame(game: Game, lookup: PackLookup): GameSummary {
   let missingRefs = 0;
   for (const ref of roundRefs) if (!resolves(ref, lookup, false)) missingRefs += 1;
   for (const ref of game.recipe.final) if (!resolves(ref, lookup, true)) missingRefs += 1;
+  const missingPackIds = [
+    ...new Set([...roundRefs, ...game.recipe.final].map((ref) => ref.packId).filter((id) => !lookup(id))),
+  ];
 
   return {
     id: game.id,
@@ -66,6 +59,7 @@ export function summarizeGame(game: Game, lookup: PackLookup): GameSummary {
     finalThemesCount: game.recipe.final.length,
     modifiersPerRound: game.modifiers.perRound,
     missingRefs,
+    missingPackIds,
     // Играть можно только целой игрой: потерянную тему ведущий должен увидеть
     // до гостей, а не обнаружить пустую клетку на доске.
     playable: missingRefs === 0 && roundRefs.length > 0 && game.recipe.final.length > 0,
@@ -94,26 +88,16 @@ export interface SetupRequest {
   gameId?: string;
 }
 
-/** Все ссылки `src` внутри значения. */
-export function collectMediaRefs(value: unknown, into: Set<string> = new Set()): Set<string> {
-  if (Array.isArray(value)) {
-    for (const item of value) collectMediaRefs(item, into);
-    return into;
-  }
-  if (typeof value !== 'object' || value === null) return into;
-  for (const [key, item] of Object.entries(value)) {
-    if (key === 'src' && typeof item === 'string') into.add(item);
-    else collectMediaRefs(item, into);
-  }
-  return into;
-}
-
 /**
  * Паки, игры и «Зал славы». Одна библиотека на весь сайт: в Cloudflare её
  * держит один Durable Object, поэтому записи не перебивают друг друга.
  */
 export class Library {
-  constructor(private readonly store: DocStore) {}
+  private readonly ledger: StorageLedger;
+
+  constructor(private readonly store: DocStore) {
+    this.ledger = new StorageLedger(store);
+  }
 
   readonly getPack: PackLookup = (id) => (isSafeId(id) ? this.store.get<Pack>('packs', id) : null);
 
@@ -155,6 +139,44 @@ export class Library {
     return added;
   }
 
+  storageUsage(): StorageUsage {
+    return this.ledger.usage();
+  }
+
+  /** Залитые в пространство байты. Вид пространства сохраняется, если оно уже есть. */
+  recordMedia(spaceId: string, bytes: number): void {
+    this.ledger.add(spaceId, bytes, this.ledger.kindOf(spaceId) ?? 'pack');
+  }
+
+  /** Байты во временное пространство; false — его уже нет. */
+  recordTempMedia(spaceId: string, bytes: number): boolean {
+    return this.ledger.addTemp(spaceId, bytes);
+  }
+
+  releaseSpace(spaceId: string): void {
+    this.ledger.release(spaceId);
+  }
+
+  spaceKind(spaceId: string): 'pack' | 'temp' | null {
+    return this.ledger.kindOf(spaceId);
+  }
+
+  reserveSpace(spaceId: string, bytes: number): void {
+    this.ledger.reserve(spaceId, bytes);
+  }
+
+  fitsStorage(bytes: number): boolean {
+    return this.ledger.fits(bytes);
+  }
+
+  /** Облачные паки, которых ещё нет в журнале места: их медиа надо досчитать. */
+  needsBackfill(): string[] {
+    return this.store
+      .list<Pack>('packs')
+      .filter((pack) => typeof pack?.id === 'string' && !this.ledger.has(pack.id))
+      .map((pack) => pack.id);
+  }
+
   compose(request: ComposeRequest): ComposeResponse {
     return draftRecipe(request, this.getPack);
   }
@@ -185,34 +207,36 @@ export class Library {
   }
 
   /** Пак по рецепту, готовый к игре, или текст ошибки для ведущего. */
-  resolveRecipe(recipe: GameRecipe): Pack | string {
+  resolveRecipe(recipe: GameRecipe, lookup: PackLookup = this.getPack): Pack | string {
     let pack: Pack;
     try {
-      pack = buildPackFromRecipe(recipe, this.getPack);
+      pack = buildPackFromRecipe(recipe, lookup);
     } catch (cause) {
       return cause instanceof Error ? cause.message : 'Не удалось собрать игру';
     }
     return validatePlayable(pack);
   }
 
-  /** Пак и план модификаторов для новой комнаты. */
-  resolveSetup(request: SetupRequest): GameSetup | string {
+  /** Пак и план модификаторов для новой комнаты. `extra` — локальные паки
+   *  ведущего: ищутся раньше облачных, так что работает и смесь тех и других. */
+  resolveSetup(request: SetupRequest, extra: Pack[] = []): GameSetup | string {
+    const lookup: PackLookup = (id) => extra.find((pack) => pack.id === id) ?? this.getPack(id);
     if (request.gameId !== undefined) {
       const game = this.getGame(request.gameId);
       if (!game) return 'Игра не найдена';
-      if (!summarizeGame(game, this.getPack).playable) {
+      if (!summarizeGame(game, lookup).playable) {
         return 'В игре потерялись темы: откройте её и почините состав';
       }
-      const pack = this.resolveRecipe(game.recipe);
+      const pack = this.resolveRecipe(game.recipe, lookup);
       if (typeof pack === 'string') return pack;
       return { pack, modifierPlan: game.modifiers };
     }
     if (request.recipe) {
-      const pack = this.resolveRecipe(request.recipe);
+      const pack = this.resolveRecipe(request.recipe, lookup);
       return typeof pack === 'string' ? pack : { pack, modifierPlan: EMPTY_MODIFIER_PLAN };
     }
     if (request.packId !== undefined) {
-      const pack = this.getPack(request.packId);
+      const pack = lookup(request.packId);
       if (!pack) return 'Пак не найден';
       const playable = validatePlayable(pack);
       return typeof playable === 'string' ? playable : { pack: playable, modifierPlan: EMPTY_MODIFIER_PLAN };

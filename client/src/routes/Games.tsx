@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, Check, Layers, Plus, Trash2, AlertCircle } from 'lucide-react';
-import type { Game, GameSummary, PackSummary } from '@svoyak/shared';
-import { listPacks } from '../editor/api.js';
+import type { Game, GameSummary } from '@svoyak/shared';
 import { createGame, fetchGame, listGames, removeGame } from '../games/api.js';
 import { GameBuilder } from '../games/GameBuilder.js';
+import { missingHere, missingPackMessage, playableHere } from '../games/localGames.js';
+import { useSetupPacks } from '../ui/host/useSetupPacks.js';
 import { roundsWord, themesWord } from '../ui/host/GameSetup.js';
 import { PageHeader, Shell } from '../workspace/Shell.js';
 import { ConfirmDelete, EmptyState, Notice } from '../workspace/ui.js';
@@ -11,7 +12,9 @@ import { ConfirmDelete, EmptyState, Notice } from '../workspace/ui.js';
 /** Игры: пак — это содержимое, игра — состав вечера, собранный из паков. */
 export default function Games() {
   const [games, setGames] = useState<GameSummary[] | null>(null);
-  const [packs, setPacks] = useState<PackSummary[]>([]);
+  const setup = useSetupPacks();
+  const packs = setup.packs ?? [];
+  const titles = new Map(packs.map((pack) => [pack.id, pack.title]));
   const [editing, setEditing] = useState<Game | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -26,10 +29,11 @@ export default function Games() {
 
   useEffect(() => {
     reload();
-    void listPacks()
-      .then(setPacks)
-      .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Не удалось загрузить паки'));
   }, []);
+
+  useEffect(() => {
+    if (setup.cloudError) setError(setup.cloudError);
+  }, [setup.cloudError]);
 
   const add = (): void => {
     void createGame('Новая игра')
@@ -63,6 +67,8 @@ export default function Games() {
         <GameBuilder
           game={editing}
           packs={packs}
+          localIds={setup.localIds}
+          loadPack={setup.loadPack}
           onSaved={() => {
             setEditing(null);
             reload();
@@ -137,7 +143,7 @@ export default function Games() {
                     : 'без модификаторов'}
                 </span>
               </div>
-              {game.playable ? (
+              {playableHere(game, setup.localIds) ? (
                 <span className="ws-badge ws-badge-yes">
                   <Check aria-hidden />
                   готова
@@ -145,7 +151,9 @@ export default function Games() {
               ) : (
                 <span className="ws-badge ws-badge-warn" title="Откройте игру и пересоберите состав">
                   <AlertCircle aria-hidden />
-                  потерялось тем: {game.missingRefs}
+                  {missingHere(game, setup.localIds).length > 0
+                    ? missingPackMessage(missingHere(game, setup.localIds), titles)
+                    : `потерялось тем: ${game.missingRefs}`}
                 </span>
               )}
               <span className="relative z-10">

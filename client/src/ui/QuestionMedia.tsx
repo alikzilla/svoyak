@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Media } from '@svoyak/shared';
+import { retriesMedia, retryDelay } from './mediaRetry.js';
+import { isMissingSrc } from '../local/mediaProblem.js';
 
 /** Где показываем медиа. От этого зависит, звучит оно или молчит.
  *  Звук в комнате один — общий экран. Телефоны и ведущий молчат, иначе каша. */
@@ -17,17 +19,88 @@ const GAME_FRAME = 'ink-border overflow-hidden rounded-2xl bg-black/20';
 const HOST_FRAME = 'w-fit max-w-full overflow-hidden rounded-lg border border-ws-line bg-ws-sunken';
 const frame = (variant: Variant): string => (variant === 'host' ? HOST_FRAME : GAME_FRAME);
 
+/**
+ * Файл локального пака заливается уже после начала игры, так что первый запрос
+ * может не найти его. Пока не нашёл — «Загружается…» и повтор раз в 3 с с новым
+ * адресом (иначе браузер отдаст прошлый неудачный ответ). Остальные адреса
+ * (облачные паки, внешние) — как раньше: ошибка остаётся ошибкой.
+ */
+function useMediaRetry(src: string): {
+  src: string;
+  waiting: boolean;
+  onError: () => void;
+  onReady: () => void;
+} {
+  const [attempt, setAttempt] = useState(0);
+  const [failed, setFailed] = useState(false);
+  /** Сколько раз файл не нашёлся: каждая свежая ошибка планирует ровно одну замену адреса. */
+  const [errors, setErrors] = useState(0);
+
+  useEffect(() => {
+    setAttempt(0);
+    setFailed(false);
+    setErrors(0);
+  }, [src]);
+
+  useEffect(() => {
+    if (errors === 0) return;
+    // Адрес меняем только после новой ошибки: пока идёт загрузка, её не рвём.
+    const timer = setTimeout(() => setAttempt((count) => count + 1), retryDelay(attempt));
+    return () => clearTimeout(timer);
+    // attempt намеренно не в зависимостях: смена адреса не должна планировать следующую.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [errors, src]);
+
+  const retrying = retriesMedia(src);
+  return {
+    src: attempt > 0 ? `${src}${src.includes('?') ? '&' : '?'}r=${attempt}` : src,
+    waiting: retrying && failed,
+    onError: () => {
+      if (!retrying) return;
+      setFailed(true);
+      setErrors((count) => count + 1);
+    },
+    onReady: () => setFailed(false),
+  };
+}
+
+/** Вместо медиа: файл ещё летит в облако или в игру не попал. */
+function MediaNote({ missing, variant }: { missing: boolean; variant: Variant }) {
+  const text = missing ? 'Файл не попал в игру' : 'Загружается…';
+  return (
+    <div
+      role="status"
+      className={`${frame(variant)} mx-auto grid place-items-center px-6 text-center font-body min-h-24 min-w-48 py-4 font-bold`}
+    >
+      <span className={missing ? 'text-no opacity-90' : 'opacity-70'}>{text}</span>
+    </div>
+  );
+}
+
 export function QuestionMedia({ media, variant, alt = '' }: QuestionMediaProps) {
+  if (isMissingSrc(media.src)) return <MediaNote missing variant={variant} />;
   if (media.kind === 'image') return <ImageMedia media={media} variant={variant} alt={alt} />;
   if (media.kind === 'video') return <VideoMedia media={media} variant={variant} />;
   return <AudioMedia media={media} variant={variant} />;
 }
 
 function ImageMedia({ media, variant, alt }: Required<QuestionMediaProps>) {
+  const retry = useMediaRetry(media.src);
   return (
-    <div className={`${frame(variant)} mx-auto grid place-items-center`}>
-      <img src={media.src} alt={alt} className={`${sizing(variant)} object-contain`} />
-    </div>
+    <>
+      {retry.waiting && <MediaNote missing={false} variant={variant} />}
+      <div
+        className={`${frame(variant)} mx-auto grid place-items-center ${retry.waiting ? 'hidden' : ''}`}
+      >
+        <img
+          src={retry.src}
+          alt={alt}
+          onError={retry.onError}
+          onLoad={retry.onReady}
+          className={`${sizing(variant)} object-contain`}
+        />
+      </div>
+    </>
   );
 }
 
@@ -42,21 +115,29 @@ function sizing(variant: Variant): string {
 function VideoMedia({ media, variant }: Omit<QuestionMediaProps, 'alt'>) {
   const ref = useRef<HTMLVideoElement>(null);
   const muted = variant !== 'board';
-  const blocked = useAutoplay(ref, media.src, muted);
+  const retry = useMediaRetry(media.src);
+  const blocked = useAutoplay(ref, retry.src, muted);
 
   return (
-    <div className={`${frame(variant)} relative mx-auto grid place-items-center`}>
-      <video
-        ref={ref}
-        src={media.src}
-        className={`${sizing(variant)} object-contain`}
-        loop
-        playsInline
-        muted={muted}
-        controls={variant === 'host'}
-      />
-      {blocked && <SoundGate onUnlock={() => void unmuteAndPlay(ref.current)} />}
-    </div>
+    <>
+      {retry.waiting && <MediaNote missing={false} variant={variant} />}
+      <div
+        className={`${frame(variant)} relative mx-auto grid place-items-center ${retry.waiting ? 'hidden' : ''}`}
+      >
+        <video
+          ref={ref}
+          src={retry.src}
+          onError={retry.onError}
+          onLoadedMetadata={retry.onReady}
+          className={`${sizing(variant)} object-contain`}
+          loop
+          playsInline
+          muted={muted}
+          controls={variant === 'host'}
+        />
+        {blocked && <SoundGate onUnlock={() => void unmuteAndPlay(ref.current)} />}
+      </div>
+    </>
   );
 }
 
@@ -64,13 +145,22 @@ function AudioMedia({ media, variant }: Omit<QuestionMediaProps, 'alt'>) {
   const ref = useRef<HTMLAudioElement>(null);
   // На телефонах и у ведущего аудиовопрос не звучит — его слышно с общего экрана.
   const silent = variant !== 'board';
-  const blocked = useAutoplay(ref, media.src, silent);
+  const retry = useMediaRetry(media.src);
+  const blocked = useAutoplay(ref, retry.src, silent);
 
   if (variant === 'host') {
     return (
       <div className="border-ws-line bg-ws-sunken flex flex-wrap items-center gap-3 rounded-lg border px-4 py-3">
-        <span className="text-ws-soft text-sm">Аудиовопрос — звучит на общем экране</span>
-        <audio src={media.src} controls className="ml-auto h-9 max-w-full" />
+        <span className="text-ws-soft text-sm">
+          {retry.waiting ? 'Загружается…' : 'Аудиовопрос — звучит на общем экране'}
+        </span>
+        <audio
+          src={retry.src}
+          controls
+          onError={retry.onError}
+          onLoadedMetadata={retry.onReady}
+          className={`ml-auto h-9 max-w-full ${retry.waiting ? 'hidden' : ''}`}
+        />
       </div>
     );
   }
@@ -85,9 +175,21 @@ function AudioMedia({ media, variant }: Omit<QuestionMediaProps, 'alt'>) {
   }
 
   return (
-    <div className={`${GAME_FRAME} relative mx-auto grid place-items-center bg-black/30 px-10 py-8`}>
-      <audio ref={ref} src={media.src} loop />
-      <Equalizer animated={!blocked} />
+    <div
+      className={`${GAME_FRAME} relative mx-auto grid place-items-center bg-black/30 px-10 py-8`}
+    >
+      <audio
+        ref={ref}
+        src={retry.src}
+        loop
+        onError={retry.onError}
+        onLoadedMetadata={retry.onReady}
+      />
+      {retry.waiting ? (
+        <span className="font-body font-bold opacity-70">Загружается…</span>
+      ) : (
+        <Equalizer animated={!blocked} />
+      )}
       {blocked && <SoundGate onUnlock={() => void unmuteAndPlay(ref.current)} />}
     </div>
   );
@@ -157,9 +259,14 @@ function useAutoplay(
       if (cancelled || startMuted) return;
       // Со звуком нельзя — покажем картинку молча и попросим клик.
       el.muted = true;
-      void el.play().then(() => {
-        if (!cancelled) setBlocked(true);
-      });
+      void el
+        .play()
+        .then(() => {
+          if (!cancelled) setBlocked(true);
+        })
+        .catch(() => {
+          // файл ещё не залился — его догрузит повтор
+        });
     });
 
     return () => {

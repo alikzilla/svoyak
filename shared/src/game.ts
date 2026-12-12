@@ -30,6 +30,8 @@ export interface GameSummary extends GameMeta {
   finalThemesCount: number;
   modifiersPerRound: number;
   missingRefs: number;
+  /** Паки, которых сервер не нашёл: возможно, они лежат в папке на устройстве ведущего. */
+  missingPackIds: string[];
   playable: boolean;
 }
 

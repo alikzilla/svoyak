@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react';
 import { ImagePlus, Loader2, X } from 'lucide-react';
-import type { Media } from '@svoyak/shared';
-import { uploadMedia } from './api.js';
+import { MAX_MEDIA_BYTES, type Media } from '@svoyak/shared';
+import { useEditingPack } from '../library/EditingPack.js';
+import { useMediaUrl } from '../library/MediaUrlContext.js';
 
 interface MediaFieldProps {
   label: string;
@@ -16,12 +17,18 @@ export function MediaField({ label, packId, media, onChange, tone = 'plain' }: M
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
+  const { store, packRef } = useEditingPack(packId);
 
   const pick = async (file: File): Promise<void> => {
     setBusy(true);
     setError(null);
+    setWarning(null);
     try {
-      onChange(await uploadMedia(packId, file));
+      onChange(await store.addMedia(packRef, file, file.type));
+      if (store.location === 'local' && file.size > MAX_MEDIA_BYTES) {
+        setWarning('Файл больше 50 МБ — в игре он не покажется, но останется в паке на диске.');
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Не удалось загрузить');
     } finally {
@@ -34,12 +41,13 @@ export function MediaField({ label, packId, media, onChange, tone = 'plain' }: M
       <span className={tone === 'key' ? 'ws-key-label' : 'ws-label'}>{label}</span>
       {media ? (
         <div className="border-ws-line bg-ws-surface flex items-center gap-3 rounded-lg border p-2">
-          {media.kind === 'image' && <img src={media.src} alt="" className="max-h-24 rounded-md" />}
-          {media.kind === 'audio' && <audio src={media.src} controls className="h-9 max-w-full" />}
-          {media.kind === 'video' && <video src={media.src} controls className="max-h-32 rounded-md" />}
+          <MediaPreview media={media} />
           <button
             type="button"
-            onClick={() => onChange(undefined)}
+            onClick={() => {
+              setWarning(null);
+              onChange(undefined);
+            }}
             className="ws-btn ws-btn-ghost ws-btn-sm ws-btn-quiet-danger ml-auto"
           >
             <X aria-hidden />
@@ -75,6 +83,22 @@ export function MediaField({ label, packId, media, onChange, tone = 'plain' }: M
           {error}
         </p>
       )}
+      {warning && (
+        <p role="status" className="text-ws-warn-ink text-[0.8125rem] font-medium">
+          {warning}
+        </p>
+      )}
     </div>
   );
+}
+
+/** Превью: для локального пака адрес — `blob:` файла с диска, для облачного — `src` как есть. */
+function MediaPreview({ media }: { media: Media }) {
+  const url = useMediaUrl(media.src);
+  if (!url) {
+    return <span className="bg-ws-sunken text-ws-faint grid h-16 w-24 place-items-center rounded-md text-xs">…</span>;
+  }
+  if (media.kind === 'image') return <img src={url} alt="" className="max-h-24 rounded-md" />;
+  if (media.kind === 'audio') return <audio src={url} controls className="h-9 max-w-full" />;
+  return <video src={url} controls className="max-h-32 rounded-md" />;
 }

@@ -233,6 +233,9 @@ function projectCheatSheet(state: RoomState): CheatSheetTheme[] {
       if (cell.played) return [];
       const question = theme.questions.find((candidate) => candidate.id === cell.questionId);
       if (!question) return [];
+      const mediaSrcs = [question.media?.src, question.answerMedia?.src].filter(
+        (src): src is string => src !== undefined,
+      );
       return [
         {
           questionId: question.id,
@@ -243,6 +246,7 @@ function projectCheatSheet(state: RoomState): CheatSheetTheme[] {
           altAnswers: question.altAnswers,
           ...(question.hostComment ? { hostComment: question.hostComment } : {}),
           ...(question.type === 'cat' && question.cat ? { catTheme: question.cat.theme } : {}),
+          ...(mediaSrcs.length > 0 ? { mediaSrcs } : {}),
         },
       ];
     });
