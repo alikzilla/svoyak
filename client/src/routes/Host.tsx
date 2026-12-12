@@ -486,7 +486,7 @@ function SetupForm({
               <p className="text-ws-soft text-sm">Выберите игру слева — её состав появится здесь.</p>
             )}
           </div>
-          {source === 'packs' && oversized.length > 0 && (
+          {oversized.length > 0 && (
             <div className="border-ws-line border-t p-4">
               <Notice tone="warn">Эти файлы больше 50 МБ и в игре не покажутся: {oversized.join(', ')}</Notice>
             </div>
