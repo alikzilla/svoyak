@@ -1,4 +1,4 @@
-import { MEDIA_TYPES, type UploadTarget } from '@svoyak/shared';
+import { MEDIA_TYPES, mediaTypeInfo, type UploadTarget } from '@svoyak/shared';
 
 export interface UploadStatus {
   total: number;
@@ -36,7 +36,7 @@ const EXTRA_TYPES: Record<string, string> = { '.jpeg': 'image/jpeg', '.jpe': 'im
 
 /** Тип файла для заливки: свой, если сервер его знает, иначе по расширению. */
 export function mediaTypeFor(name: string, type: string): string {
-  if (MEDIA_TYPES[type]) return type;
+  if (mediaTypeInfo(type)) return type;
   const dot = name.lastIndexOf('.');
   const extension = dot >= 0 ? name.slice(dot).toLowerCase() : '';
   const known = Object.entries(MEDIA_TYPES).find(([, info]) => info.extension === extension)?.[0];

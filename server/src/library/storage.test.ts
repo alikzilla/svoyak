@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { STORAGE_BUDGET_BYTES } from '@svoyak/shared';
+import { STORAGE_BUDGET_BYTES, TEMP_SPACE_TTL_MS } from '@svoyak/shared';
 import { StorageLedger } from './storage.js';
 import { MemoryStore } from './store.js';
 
@@ -43,5 +43,52 @@ describe('StorageLedger', () => {
     ledger.add('p', STORAGE_BUDGET_BYTES - 10, 'pack');
     expect(ledger.fits(10)).toBe(true);
     expect(ledger.fits(11)).toBe(false);
+  });
+
+  describe('забытые временные пространства', () => {
+    const HOUR = 60 * 60 * 1000;
+    const setup = () => {
+      let now = 1_000_000;
+      const store = new MemoryStore();
+      const ledger = new StorageLedger(store, () => now);
+      return { store, ledger, advance: (ms: number) => (now += ms) };
+    };
+
+    it('через TTL + час резерв больше не занимает место и стирается', () => {
+      const { store, ledger, advance } = setup();
+      ledger.add('pack-a', 100, 'pack');
+      ledger.reserve('tmp-lost', 900);
+      advance(TEMP_SPACE_TTL_MS + HOUR - 1);
+      expect(ledger.usage().usedBytes).toBe(1000);
+      advance(2);
+      expect(ledger.usage().usedBytes).toBe(100);
+      expect(ledger.fits(STORAGE_BUDGET_BYTES - 100)).toBe(true);
+      expect(store.get('spaces', 'tmp-lost')).toBeNull();
+      expect(ledger.kindOf('tmp-lost')).toBeNull();
+      // Облачные паки не стареют.
+      advance(100 * TEMP_SPACE_TTL_MS);
+      expect(ledger.usage().usedBytes).toBe(100);
+    });
+
+    it('срок считается от последней заливки: будильник пространства ставится по первой', () => {
+      const { ledger, advance } = setup();
+      ledger.reserve('tmp-a', 10);
+      advance(20 * HOUR);
+      expect(ledger.addTemp('tmp-a', 500)).toBe(true);
+      advance(TEMP_SPACE_TTL_MS);
+      expect(ledger.usage().usedBytes).toBe(500);
+      advance(HOUR + 1);
+      expect(ledger.usage().usedBytes).toBe(0);
+    });
+
+    it('запись без отметки времени считается новой с первого взгляда', () => {
+      const { store, ledger, advance } = setup();
+      store.put('spaces', 'tmp-old', { id: 'tmp-old', kind: 'temp', bytes: 0, reservedBytes: 700 });
+      expect(ledger.usage().usedBytes).toBe(700);
+      advance(TEMP_SPACE_TTL_MS);
+      expect(ledger.usage().usedBytes).toBe(700);
+      advance(HOUR + 1);
+      expect(ledger.usage().usedBytes).toBe(0);
+    });
   });
 });

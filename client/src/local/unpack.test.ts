@@ -67,6 +67,17 @@ describe('unpackArchive', () => {
     await root.getFileHandle('a.svoyak');
   });
 
+  it('id, который облако не примет, заменяется новым', async () => {
+    for (const bad of ['../x', 'с пробелом', 'a'.repeat(121), 'id.with.dots']) {
+      const blob = await writeSvoyak({ ...pack(), id: bad }, []);
+      const root = await withArchive(new Uint8Array(await blob.arrayBuffer()));
+      const { pack: unpacked, folder } = await unpackArchive(root, 'a.svoyak', new Set());
+      expect(unpacked.id).not.toBe(bad);
+      expect(unpacked.id).toMatch(/^[a-zA-Z0-9_-]{1,120}$/);
+      expect((await readLocalPack(root, folder)).id).toBe(unpacked.id);
+    }
+  });
+
   it('файл больше 50 МБ пишется, но даёт предупреждение', async () => {
     const bytes = zipSync({
       'pack.json': strToU8(JSON.stringify({ format: 1, ...pack('media/big.mp4') })),

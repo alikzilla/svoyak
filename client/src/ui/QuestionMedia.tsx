@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Media } from '@svoyak/shared';
-import { retryDelay } from './mediaRetry.js';
+import { retriesMedia, retryDelay } from './mediaRetry.js';
 import { isMissingSrc } from '../local/mediaProblem.js';
 
 /** Где показываем медиа. От этого зависит, звучит оно или молчит.
@@ -19,13 +19,11 @@ const GAME_FRAME = 'ink-border overflow-hidden rounded-2xl bg-black/20';
 const HOST_FRAME = 'w-fit max-w-full overflow-hidden rounded-lg border border-ws-line bg-ws-sunken';
 const frame = (variant: Variant): string => (variant === 'host' ? HOST_FRAME : GAME_FRAME);
 
-const isInternal = (src: string): boolean => src.startsWith('/');
-
 /**
  * Файл локального пака заливается уже после начала игры, так что первый запрос
  * может не найти его. Пока не нашёл — «Загружается…» и повтор раз в 3 с с новым
- * адресом (иначе браузер отдаст прошлый неудачный ответ). Внешние адреса —
- * как раньше: ошибка остаётся ошибкой.
+ * адресом (иначе браузер отдаст прошлый неудачный ответ). Остальные адреса
+ * (облачные паки, внешние) — как раньше: ошибка остаётся ошибкой.
  */
 function useMediaRetry(src: string): {
   src: string;
@@ -53,7 +51,7 @@ function useMediaRetry(src: string): {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [errors, src]);
 
-  const retrying = isInternal(src) && !isMissingSrc(src);
+  const retrying = retriesMedia(src);
   return {
     src: attempt > 0 ? `${src}${src.includes('?') ? '&' : '?'}r=${attempt}` : src,
     waiting: retrying && failed,

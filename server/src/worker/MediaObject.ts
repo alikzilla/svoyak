@@ -158,7 +158,10 @@ export class MediaObject extends DurableObject<Env> {
       }
       flush();
     } catch (cause) {
+      // Куски прежней версии уже перезаписаны: без записи о файле список и
+      // докачка не сочтут его залитым, а отдача не выдаст обрывки.
       this.sql.exec('DELETE FROM chunks WHERE name = ?', name);
+      this.sql.exec('DELETE FROM files WHERE name = ?', name);
       return new Response(cause instanceof Error ? cause.message : 'Файл не принят', { status: 413 });
     }
 
@@ -183,6 +186,10 @@ export class MediaObject extends DurableObject<Env> {
       // Имена файлов случайные и не меняются: браузер может хранить их вечно.
       'cache-control': 'public, max-age=31536000, immutable',
       etag: `"${name}"`,
+      // Файлы заливают пользователи: браузер не должен угадывать тип или
+      // исполнять, например, SVG со скриптом как страницу нашего сайта.
+      'x-content-type-options': 'nosniff',
+      'content-security-policy': 'sandbox',
     });
 
     if (request.headers.get('if-none-match') === `"${name}"`) return new Response(null, { status: 304, headers });

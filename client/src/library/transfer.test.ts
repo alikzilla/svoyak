@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { collectMediaRefs, type Media, type Pack } from '@svoyak/shared';
 import { listLocalPacks, readLocalMedia, readLocalPack, writeLocalPack } from '../local/localPacks';
 import { memoryFs, putFile } from '../local/testing/memoryFs';
-import { toCloud, toDevice, type CloudApi, type TransferDeps } from './transfer';
+import { LeftoverCloudCopyError, retryOverLeftover, toCloud, toDevice, type CloudApi, type TransferDeps } from './transfer';
 
 const pack = (id: string, title: string, srcs: string[]): Pack => ({
   id,
@@ -34,7 +34,7 @@ const pack = (id: string, title: string, srcs: string[]): Pack => ({
 });
 
 /** Облако в памяти: паки и файлы `/uploads/<id>/<f>`, как отдаёт сервер. */
-function fakeCloud(options: { failUploadAt?: number; failFetchAt?: number } = {}) {
+function fakeCloud(options: { failUploadAt?: number; failFetchAt?: number; failRemove?: boolean } = {}) {
   const packs = new Map<string, Pack>();
   const files = new Map<string, Blob>();
   let uploads = 0;
@@ -48,7 +48,7 @@ function fakeCloud(options: { failUploadAt?: number; failFetchAt?: number } = {}
       return structuredClone(found);
     },
     async importPack(incoming) {
-      if (packs.has(incoming.id)) throw new Error('Такой пак уже в облаке');
+      if (packs.has(incoming.id)) throw Object.assign(new Error('Такой пак уже в облаке'), { status: 409 });
       if ('format' in incoming) throw new Error('format не должен уходить в облако');
       packs.set(incoming.id, structuredClone(incoming));
       return structuredClone(incoming);
@@ -67,6 +67,7 @@ function fakeCloud(options: { failUploadAt?: number; failFetchAt?: number } = {}
       return { kind: 'image', src };
     },
     async removePack(id) {
+      if (options.failRemove) throw new TypeError('Failed to fetch');
       packs.delete(id);
       for (const src of files.keys()) if (src.startsWith(`/uploads/${id}/`)) files.delete(src);
     },
@@ -85,7 +86,7 @@ function fakeCloud(options: { failUploadAt?: number; failFetchAt?: number } = {}
     });
   };
 
-  return { api, packs, files, fetch: fetchFn };
+  return { api, packs, files, fetch: fetchFn, options };
 }
 
 async function localPack(root: FileSystemDirectoryHandle, folder: string, value: Pack, media: string[]) {
@@ -183,6 +184,63 @@ describe('toCloud', () => {
     await expect(toCloud(deps(root, cloud), 'Кино', 'move')).rejects.toThrow('media/gone.jpg');
 
     expect(cloud.packs.size).toBe(0);
+    expect((await listLocalPacks(root)).packs).toHaveLength(1);
+  });
+});
+
+describe('toCloud: прерванный перенос', () => {
+  const srcs = ['media/a.jpg', 'media/b.jpg', 'media/c.jpg'];
+
+  it('если недоделанную копию убрать не удалось, ошибка говорит об этом', async () => {
+    const root = memoryFs();
+    const cloud = fakeCloud({ failUploadAt: 2, failRemove: true });
+    await localPack(root, 'Кино', pack('p1', 'Кино', srcs), ['a.jpg', 'b.jpg', 'c.jpg']);
+
+    const error = (await toCloud(deps(root, cloud), 'Кино', 'move').catch((cause: unknown) => cause)) as Error;
+
+    expect(error.message).toContain('В облаке нет места');
+    expect(error.message).toContain('недоделанная копия');
+    expect(cloud.packs.has('p1')).toBe(true);
+    expect((await listLocalPacks(root)).packs).toHaveLength(1);
+  });
+
+  it('повтор узнаёт недоделанную копию, удаляет её и переносит заново', async () => {
+    const root = memoryFs();
+    const cloud = fakeCloud({ failUploadAt: 2, failRemove: true });
+    await localPack(root, 'Кино', pack('p1', 'Кино', srcs), ['a.jpg', 'b.jpg', 'c.jpg']);
+    await toCloud(deps(root, cloud), 'Кино', 'move').catch(() => undefined);
+    cloud.options.failRemove = false;
+    const halfUploaded = [...cloud.files.keys()];
+    expect(halfUploaded).toHaveLength(1);
+
+    const again = await toCloud(deps(root, cloud), 'Кино', 'move').catch((cause: unknown) => cause);
+    expect(again).toBeInstanceOf(LeftoverCloudCopyError);
+    expect((again as LeftoverCloudCopyError).packId).toBe('p1');
+    // Копия не тронута, пока ведущий не согласился её удалить.
+    expect(cloud.packs.has('p1')).toBe(true);
+
+    const result = await retryOverLeftover(deps(root, cloud), 'Кино');
+
+    expect(result.id).toBe('p1');
+    const stored = [...collectMediaRefs(cloud.packs.get('p1'))];
+    expect(stored).toHaveLength(3);
+    for (const src of stored) expect(cloud.files.has(src)).toBe(true);
+    for (const src of halfUploaded) expect(cloud.files.has(src)).toBe(false);
+    expect((await listLocalPacks(root)).packs).toHaveLength(0);
+  });
+
+  it('готовый облачный пак с тем же id копией не считается и не удаляется', async () => {
+    const root = memoryFs();
+    const cloud = fakeCloud();
+    const existing = pack('p1', 'Уже в облаке', ['/uploads/p1/x.jpg']);
+    cloud.packs.set('p1', existing);
+    await localPack(root, 'Кино', pack('p1', 'Кино', ['media/a.jpg']), ['a.jpg']);
+
+    const error = await toCloud(deps(root, cloud), 'Кино', 'move').catch((cause: unknown) => cause);
+    expect(error).not.toBeInstanceOf(LeftoverCloudCopyError);
+    await expect(retryOverLeftover(deps(root, cloud), 'Кино')).rejects.toThrow('Такой пак уже в облаке');
+
+    expect(cloud.packs.get('p1')).toEqual(existing);
     expect((await listLocalPacks(root)).packs).toHaveLength(1);
   });
 });

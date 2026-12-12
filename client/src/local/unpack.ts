@@ -1,4 +1,4 @@
-import { MAX_MEDIA_BYTES, type Pack } from '@svoyak/shared';
+import { MAX_MEDIA_BYTES, isSafeId, type Pack } from '@svoyak/shared';
 import { eachMedia, readSiq } from '../editor/siq/readSiq';
 import { createLocalPackFolder, isSafeMediaName, removeLocalPack, stripControl, writeLocalMediaAs, writeLocalPack } from './localPacks';
 import { readSvoyak } from './svoyakFile';
@@ -90,7 +90,8 @@ export async function unpackArchive(
   const { media, warnings } = read;
   let pack = read.pack;
 
-  if (!pack.id || takenIds.has(pack.id)) pack = { ...pack, id: crypto.randomUUID() };
+  // id из чужого .svoyak мог быть любым: такой облако не примет при переносе.
+  if (!pack.id || !isSafeId(pack.id) || takenIds.has(pack.id)) pack = { ...pack, id: crypto.randomUUID() };
 
   const folder = await createLocalPackFolder(root, pack.title);
   try {

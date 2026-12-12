@@ -1,7 +1,14 @@
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { CloudUpload, HardDriveDownload, Loader2 } from 'lucide-react';
 import { Notice, Segmented } from '../workspace/ui.js';
-import { toCloud, toDevice, transferDeps, type TransferMode } from './transfer.js';
+import {
+  LeftoverCloudCopyError,
+  retryOverLeftover,
+  toCloud,
+  toDevice,
+  transferDeps,
+  type TransferMode,
+} from './transfer.js';
 
 export type TransferDirection = 'toCloud' | 'toDevice';
 
@@ -33,6 +40,20 @@ export function TransferDialog({
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** В облаке осталась недоделанная копия от прерванного переноса. */
+  const [leftover, setLeftover] = useState(false);
+
+  // Закрытая посреди переноса вкладка оставила бы недоделанную копию.
+  useEffect(() => {
+    if (!running) return;
+    const warn = (event: BeforeUnloadEvent): void => {
+      event.preventDefault();
+      // Старые браузеры спрашивают, только если задан returnValue.
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [running]);
 
   const toCloudSide = direction === 'toCloud';
   const where = toCloudSide ? 'в облако' : 'на устройство';
@@ -41,26 +62,34 @@ export function TransferDialog({
   const open = (): void => {
     setMode('move');
     setError(null);
+    setLeftover(false);
     setProgress(null);
     dialog.current?.showModal();
   };
 
-  const run = (chosen: TransferMode): void => {
+  /** `overLeftover` — сначала удалить недоделанную копию в облаке, потом перенести. */
+  const run = (chosen: TransferMode, overLeftover = false): void => {
     setMode(chosen);
     setRunning(true);
     setError(null);
+    setLeftover(false);
     setProgress(null);
     const deps = transferDeps(root);
     const onProgress = (done: number, total: number): void => setProgress({ done, total });
-    const task = toCloudSide
-      ? toCloud(deps, source, chosen, onProgress)
-      : toDevice(deps, source, chosen, onProgress).then((result) => result.pack);
+    const task = !toCloudSide
+      ? toDevice(deps, source, chosen, onProgress).then((result) => result.pack)
+      : overLeftover
+        ? retryOverLeftover(deps, source, onProgress)
+        : toCloud(deps, source, chosen, onProgress);
     void task
       .then((pack) => {
         dialog.current?.close();
         onDone(`${chosen === 'move' ? 'Перенесён' : 'Скопирован'} ${where}: «${pack.title}»`);
       })
-      .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Не удалось перенести пак'))
+      .catch((cause: unknown) => {
+        setLeftover(cause instanceof LeftoverCloudCopyError);
+        setError(cause instanceof Error ? cause.message : 'Не удалось перенести пак');
+      })
       .finally(() => setRunning(false));
   };
 
@@ -113,7 +142,11 @@ export function TransferDialog({
           {error && (
             <Notice
               action={
-                mode === 'move' && error === ALREADY_IN_CLOUD ? (
+                leftover ? (
+                  <button type="button" onClick={() => run('move', true)} className="ws-btn ws-btn-sm">
+                    Удалить недоделанную копию и повторить
+                  </button>
+                ) : mode === 'move' && error === ALREADY_IN_CLOUD ? (
                   <button type="button" onClick={() => run('copy')} className="ws-btn ws-btn-sm">
                     Скопировать
                   </button>

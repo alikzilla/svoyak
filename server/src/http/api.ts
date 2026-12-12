@@ -17,7 +17,7 @@ import type {
   StorageUsage,
   UploadTarget,
 } from '@svoyak/shared';
-import { GAME_LIMITS, MAX_MEDIA_BYTES, MEDIA_TYPES, MODIFIER_KINDS, validatePack } from '@svoyak/shared';
+import { GAME_LIMITS, MAX_MEDIA_BYTES, MEDIA_TYPES, MODIFIER_KINDS, mediaTypeInfo, validatePack } from '@svoyak/shared';
 import { planModifierCells } from '../engine/modifiers.js';
 import { isValidPayload } from '../io/payloads.js';
 import { makeBlankPack } from '../packs/blank.js';
@@ -274,7 +274,10 @@ async function createRoom(request: Request, ctx: ApiContext, origin: string): Pr
     const total = files.reduce((sum, file) => sum + file.bytes, 0);
     if (!(await library.fitsStorage(total))) {
       const { usedBytes, budgetBytes } = await library.storageUsage();
-      return error(413, `Для игры нужно ${megabytes(total)} МБ в облаке, свободно ${megabytes(Math.max(0, budgetBytes - usedBytes))} МБ`);
+      return error(
+        413,
+        `Для игры нужно ${megabytes(total)} МБ в облаке, свободно ${megabytes(Math.max(0, budgetBytes - usedBytes))} МБ. Удалите облачный пак или уберите темы из игры`,
+      );
     }
     spaces = planSpaces(files, () => `tmp-${crypto.randomUUID()}`);
     const placed = placeUploads(spaces, () => crypto.randomUUID());
@@ -293,10 +296,11 @@ async function createRoom(request: Request, ctx: ApiContext, origin: string): Pr
   if (typeof setup === 'string') return error(400, setup);
 
   // Место занимаем, только когда игра собралась: ошибку состава нечего откатывать.
-  for (const space of spaces) await library.reserveSpace(space.spaceId, space.bytes);
   const tempSpaces = spaces.map((space) => space.spaceId);
   let created: CreateRoomResult;
   try {
+    // Внутри try: если резерв упал посреди списка, уже занятое вернётся ниже.
+    for (const space of spaces) await library.reserveSpace(space.spaceId, space.bytes);
     // Раскладка модификаторов случайна — считаем здесь, а не в чистом редьюсере.
     created = await ctx.rooms.create({
       pack: setup.pack,
@@ -342,7 +346,7 @@ async function uploadsRoute(
   }
   if (!UPLOAD_NAME.test(fileName)) return error(400, 'Некорректное имя файла');
   const type = (request.headers.get('content-type') ?? '').split(';')[0]?.trim().toLowerCase() ?? '';
-  if (!MEDIA_TYPES[type]) return error(415, 'Поддерживаются только картинки, аудио и видео');
+  if (!mediaTypeInfo(type)) return error(415, 'Поддерживаются только картинки, аудио и видео');
   const length = Number(request.headers.get('content-length') ?? 'NaN');
   if (Number.isFinite(length) && length > MAX_MEDIA_BYTES) {
     return error(413, `Файл больше ${MAX_MEDIA_BYTES / 1024 / 1024} МБ`);
@@ -406,7 +410,7 @@ async function packsRoute(
     if (method !== 'PUT' && method !== 'POST') return error(405, 'Метод не поддерживается');
     if (!(await library.getPack(id))) return error(404, 'Пак не найден');
     const type = (request.headers.get('content-type') ?? '').split(';')[0]?.trim().toLowerCase() ?? '';
-    const info = MEDIA_TYPES[type];
+    const info = mediaTypeInfo(type);
     if (!info) return error(415, 'Поддерживаются только картинки, аудио и видео');
     const length = Number(request.headers.get('content-length') ?? 'NaN');
     if (Number.isFinite(length) && length > MAX_MEDIA_BYTES) {

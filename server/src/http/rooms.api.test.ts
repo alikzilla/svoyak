@@ -82,7 +82,7 @@ describe('комната с локальными паками', () => {
       localMedia: [{ packId: 'local-1', file: 'a.jpg', bytes: 5 * 1024 * 1024 }],
     });
     expect(status).toBe(413);
-    expect(body.error).toBe('Для игры нужно 5 МБ в облаке, свободно 1 МБ');
+    expect(body.error).toBe('Для игры нужно 5 МБ в облаке, свободно 1 МБ. Удалите облачный пак или уберите темы из игры');
     expect(spacesOf(world, 'temp')).toEqual([]);
   });
 
@@ -104,6 +104,23 @@ describe('комната с локальными паками', () => {
       },
     });
     expect(response?.status).toBe(500);
+    expect(spacesOf(world, 'temp')).toEqual([]);
+  });
+
+  it('если резерв упал посреди списка, уже занятые места возвращаются', async () => {
+    const world = new World();
+    const reserve = world.library.reserveSpace.bind(world.library);
+    let calls = 0;
+    world.library.reserveSpace = (spaceId: string, bytes: number) => {
+      calls += 1;
+      if (calls === 2) throw new Error('библиотека перезапустилась');
+      reserve(spaceId, bytes);
+    };
+    // 20 файлов по 50 МБ не влезают в одно пространство (900 МБ) — их два.
+    const localMedia = Array.from({ length: 20 }, (_, i) => ({ packId: 'local-1', file: `f${i}.jpg`, bytes: 50 * 1024 * 1024 }));
+    const response = await world.api('POST', '/api/rooms', { packId: 'local-1', localPacks: [localPack('local-1')], localMedia });
+    expect(response.status).toBe(500);
+    expect(calls).toBe(2);
     expect(spacesOf(world, 'temp')).toEqual([]);
   });
 

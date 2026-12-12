@@ -18,4 +18,23 @@ describe('folderNameFor', () => {
     expect(folderNameFor('..', new Set())).toBe('Пак');
     expect(folderNameFor('я'.repeat(200), new Set())).toHaveLength(80);
   });
+
+  it('точки в начале снимаются: папку с точкой список паков не покажет', () => {
+    expect(folderNameFor('.NET вопросы', new Set())).toBe('NET вопросы');
+    expect(folderNameFor('...Многоточие', new Set())).toBe('Многоточие');
+    expect(folderNameFor(' . ', new Set())).toBe('Пак');
+  });
+
+  it('точки и пробелы в конце снимаются: Windows таких имён не принимает', () => {
+    expect(folderNameFor('Что? Где? Когда...', new Set())).toBe('Что- Где- Когда');
+    expect(folderNameFor('Итог. ', new Set())).toBe('Итог');
+  });
+
+  it('обрезка по символам, а не по половинкам эмодзи', () => {
+    const name = folderNameFor('😀'.repeat(100), new Set());
+    expect(Array.from(name)).toHaveLength(80);
+    expect(name).toBe('😀'.repeat(80));
+    expect(name).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+  });
 });
+

@@ -18,3 +18,12 @@ export const MEDIA_TYPES: Record<string, { kind: MediaKind; extension: string }>
   'video/mp4': { kind: 'video', extension: '.mp4' },
   'video/webm': { kind: 'video', extension: '.webm' },
 };
+
+/** Вид и расширение по MIME-типу. Тип приходит из заголовка или файла:
+ *  ключи прототипа («constructor») за тип не считаются. */
+export const mediaTypeInfo = (type: string): { kind: MediaKind; extension: string } | undefined =>
+  Object.hasOwn(MEDIA_TYPES, type) ? MEDIA_TYPES[type] : undefined;
+
+/** Идентификатор пака, игры или пространства: только безопасные символы.
+ *  Один на сервер и клиент — пак с иным id облако не примет. */
+export const isSafeId = (id: string): boolean => /^[a-zA-Z0-9_-]{1,120}$/.test(id);

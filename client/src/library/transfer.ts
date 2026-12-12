@@ -1,4 +1,4 @@
-import { MEDIA_TYPES, collectMediaRefs, type Media, type Pack } from '@svoyak/shared';
+import { MEDIA_TYPES, collectMediaRefs, mediaTypeInfo, type Media, type Pack } from '@svoyak/shared';
 import { fetchPack, importCloudPack, removePack, savePack, uploadMedia } from '../editor/api.js';
 import { eachMedia } from '../editor/siq/readSiq.js';
 import {
@@ -73,7 +73,7 @@ const lastSegment = (src: string): string => src.slice(src.lastIndexOf('/') + 1)
 /** MIME-тип для загрузки в облако: по типу файла, иначе по расширению. */
 function mediaType(blob: Blob, src: string): string {
   const type = (blob.type.split(';')[0] ?? '').trim().toLowerCase();
-  if (MEDIA_TYPES[type]) return type;
+  if (mediaTypeInfo(type)) return type;
   const byExtension = TYPE_BY_EXTENSION[extensionOf(src)];
   if (byExtension) return byExtension;
   throw new Error(`Файл «${src}»: формат не поддерживается`);
@@ -114,6 +114,36 @@ async function verify(pack: Pack, readable: (src: string) => Promise<boolean>): 
   }
 }
 
+/** В облаке лежит пак с этим id, недописанный прерванным переносом «В облако». */
+export class LeftoverCloudCopyError extends Error {
+  constructor(readonly packId: string) {
+    super('В облаке осталась недоделанная копия этого пака — прошлый перенос прервался.');
+    this.name = 'LeftoverCloudCopyError';
+  }
+}
+
+const statusOf = (error: unknown): number | undefined =>
+  typeof error === 'object' && error !== null && 'status' in error && typeof error.status === 'number'
+    ? error.status
+    : undefined;
+
+/** Готовый облачный пак ссылок `media/…` не содержит: они остаются только у
+ *  копии, которую перенос создал, но не дописал. */
+const isLeftoverCopy = (pack: Pack): boolean => [...collectMediaRefs(pack)].some((src) => src.startsWith('media/'));
+
+/** Шаг 1. Пак с тем же id уже в облаке: если это недоделанная копия — говорим
+ *  об этом отдельно, чтобы окно предложило её удалить. */
+async function importDraft(deps: TransferDeps, draft: Pack): Promise<Pack> {
+  try {
+    return await deps.cloud.importPack(draft);
+  } catch (error) {
+    if (statusOf(error) !== 409) throw error;
+    const existing = await deps.cloud.fetchPack(draft.id).catch(() => null);
+    if (existing && isLeftoverCopy(existing)) throw new LeftoverCloudCopyError(draft.id);
+    throw error;
+  }
+}
+
 /** Шаг 5. Копия уже на месте и проверена — её не трогаем, даже если исходник не удалился. */
 async function removeSource(remove: () => Promise<void>, where: string): Promise<void> {
   try {
@@ -134,8 +164,9 @@ export async function toCloud(
   const draft = destination(source, mode);
   const sources = movable(draft);
 
-  // (1) Ошибка здесь — назначения нет; удалять нечего (а пак с тем же id в облаке — чужой).
-  const created = await deps.cloud.importPack(draft);
+  // (1) Ошибка здесь — назначения нет; удалять нечего (а пак с тем же id в облаке — чужой
+  // или недоделанная копия, которую удаляет только retryOverLeftover).
+  const created = await importDraft(deps, draft);
   let stored: Pack;
   try {
     // (2)
@@ -158,12 +189,33 @@ export async function toCloud(
     stored = await deps.cloud.fetchPack(created.id);
     await verify(stored, (src) => cloudReadable(deps, src));
   } catch (error) {
-    await deps.cloud.removePack(created.id).catch(() => undefined);
+    try {
+      await deps.cloud.removePack(created.id);
+    } catch {
+      throw new Error(
+        `${message(error)}. В облаке могла остаться недоделанная копия «${created.title}» — удалите её из списка паков или повторите перенос.`,
+        { cause: error },
+      );
+    }
     throw error;
   }
   // (5)
   if (mode === 'move') await removeSource(() => removeLocalPack(deps.root, folder), 'в облаке');
   return stored;
+}
+
+/** «Удалить недоделанную копию и повторить»: ещё раз убеждаемся, что в облаке
+ *  именно недописанная копия, а не готовый пак, удаляем её и переносим заново. */
+export async function retryOverLeftover(
+  deps: TransferDeps,
+  folder: string,
+  onProgress?: TransferProgress,
+): Promise<Pack> {
+  const source = await readLocalPack(deps.root, folder);
+  const existing = await deps.cloud.fetchPack(source.id);
+  if (!isLeftoverCopy(existing)) throw new Error('Такой пак уже в облаке');
+  await deps.cloud.removePack(source.id);
+  return toCloud(deps, folder, 'move', onProgress);
 }
 
 /** Имя файла на диске: из адреса, если оно безопасное и свободное, иначе новое. */
@@ -172,7 +224,7 @@ function localName(src: string, blob: Blob, used: Set<string>): string {
   let name =
     isSafeMediaName(tail) && !/[<>:"|?*%]/.test(tail)
       ? tail
-      : `${crypto.randomUUID()}${MEDIA_TYPES[(blob.type.split(';')[0] ?? '').trim().toLowerCase()]?.extension ?? extensionOf(tail)}`;
+      : `${crypto.randomUUID()}${mediaTypeInfo((blob.type.split(';')[0] ?? '').trim().toLowerCase())?.extension ?? extensionOf(tail)}`;
   while (used.has(name.toLowerCase())) name = `${crypto.randomUUID()}${extensionOf(name)}`;
   used.add(name.toLowerCase());
   return name;

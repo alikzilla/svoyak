@@ -8,7 +8,8 @@ async function json<T>(response: Response): Promise<T> {
       typeof body === 'object' && body !== null && 'error' in body && typeof body.error === 'string'
         ? body.error
         : `Ошибка ${response.status}`;
-    throw new Error(message);
+    // Код ответа — для тех, кому мало текста (перенос отличает 409 от прочих).
+    throw Object.assign(new Error(message), { status: response.status });
   }
   return (await response.json()) as T;
 }

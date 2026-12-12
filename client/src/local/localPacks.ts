@@ -1,4 +1,4 @@
-import { MEDIA_TYPES, collectMediaRefs, summarizePack, type Media, type Pack, type PackSummary } from '@svoyak/shared';
+import { collectMediaRefs, mediaTypeInfo, summarizePack, type Media, type Pack, type PackSummary } from '@svoyak/shared';
 import { folderNameFor } from './folderName';
 
 export type LocalPackEntry =
@@ -76,7 +76,7 @@ export async function addLocalMedia(
   file: Blob,
   type: string,
 ): Promise<Media> {
-  const info = MEDIA_TYPES[type];
+  const info = mediaTypeInfo(type);
   if (!info) throw new Error('Поддерживаются только картинки, аудио и видео');
   const name = `${crypto.randomUUID()}${info.extension}`;
   const dir = await (await root.getDirectoryHandle(folder)).getDirectoryHandle(MEDIA_DIR, { create: true });
