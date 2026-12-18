@@ -892,3 +892,19 @@ body:has(.ws) {
     min-inline-size: 0;
   }
 }
+
+/* Правовые страницы: длинный текст читается спокойнее с воздухом и ссылками. */
+@layer components {
+  .legal {
+    line-height: 1.6;
+  }
+
+  .legal a {
+    color: var(--ws-accent);
+    text-decoration: underline;
+  }
+
+  .legal code {
+    font-size: 0.875em;
+  }
+}

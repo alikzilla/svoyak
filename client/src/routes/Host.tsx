@@ -15,6 +15,7 @@ import { PlayerLedger } from '../ui/PlayerLedger.js';
 import { HostGame } from '../ui/host/HostGame.js';
 import { closeRoom } from '../ui/host/closeRoom.js';
 import { PageHeader, Shell } from '../workspace/Shell.js';
+import { AdSlot } from '../ads/AdSlot.js';
 import { ConfirmDelete, ConnectionStatus, Notice, SoundButton } from '../workspace/ui.js';
 
 export default function Host() {
@@ -125,6 +126,7 @@ function LobbyScreen({
             <SettingsPanel settings={view.settings} onChange={(patch) => void ask('host:updateSettings', patch)} />
           </div>
         </details>
+        <AdSlot placement="lobby" tone="ws" />
       </div>
     </Shell>
   );

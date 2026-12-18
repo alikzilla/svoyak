@@ -43,7 +43,8 @@ Run a home quiz evening in the «Своя игра» format, with the host in ch
 - **Host screen is semi-public.** Anything shown on `/host` may be seen by players. Secrets (answers, the cheat sheet) are hidden by default or clearly marked as host-only.
 - **Server is authoritative.** Each role receives a projection of the game state, so answers and other players' bets never reach a player's data.
 - **Survives reloads, dropped connections and restarts.** Rooms autosave after every action. Sessions are stored per role in `localStorage` and restore after a reload.
-- **No third-party services at runtime** beyond Cloudflare itself: no CDN fonts, no remote sounds, no analytics.
+- **No third-party services at runtime** beyond Cloudflare itself: no CDN fonts, no remote sounds, no analytics. The one exception is an ad network (AdSense or Yandex RTB), loaded only when configured at build time and only after the visitor accepts advertising cookies. Banners appear only in the main menu, the lobby, between rounds and on the results screen, never during a question and never on the TV board.
+- **Legal pages** live at `/privacy`, `/terms`, `/cookies` and `/contacts`; the owner's name and contact email are in `client/src/legal/config.ts`.
 - Game mechanics and their terms (кот в мешке, аукцион, модификаторы, финал, фальстарт, право хода) are defined in `README.md`, which is the source of truth for rules.
 
 ## Brand Commitments
