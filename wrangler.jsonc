@@ -18,13 +18,16 @@
       { "name": "ROOM", "class_name": "RoomObject" },
       { "name": "LIBRARY", "class_name": "LibraryObject" },
       { "name": "MEDIA", "class_name": "MediaObject" },
-      { "name": "ACCOUNTS", "class_name": "AccountsObject" }
+      { "name": "ACCOUNTS", "class_name": "AccountsObject" },
+      { "name": "NEARBY", "class_name": "NearbyObject" }
     ]
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["RoomObject", "LibraryObject", "MediaObject"] },
     // Аккаунты ведущих: у каждого своя библиотека, пароль ведущего больше не нужен.
-    { "tag": "v2", "new_sqlite_classes": ["AccountsObject"] }
+    { "tag": "v2", "new_sqlite_classes": ["AccountsObject"] },
+    // Режим «в одной сети»: какие комнаты открыты за каким роутером.
+    { "tag": "v3", "new_sqlite_classes": ["NearbyObject"] }
   ],
   "observability": { "enabled": true }
 }

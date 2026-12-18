@@ -345,7 +345,7 @@ Chunky and pressable, like toy buttons.
 - **Notices (`.notice`):** a cream slip with an ink outline and Stuck shadow. `.notice-error` swaps in a red outline and dark-red bold text. Errors never sit as red text directly on indigo (2:1). Information that isn't an error (such as an old room having closed) uses a plain `.notice`, not red.
 
 ### Navigation
-Role routes rather than a nav bar. The landing page is a stack of five role cards, each a player colour, with an Unbounded title and a Nunito hint. Inner pages use a quiet back button («← Паки», «← Игры») or an underlined «на главную» text link.
+A game-style main menu rather than a nav bar. The landing page (`routes/Landing.tsx`) is the logotype and a short column of big menu items — «Играть», «Мои паки», «Профиль», «Настройки» — each a player colour with a doodle icon, an Unbounded title and a Nunito hint. «Играть» and «Настройки» open sub-panels in place (`?menu=play`, `?menu=settings`, so the browser's back works); «Играть» offers the two modes («В одной Wi-Fi», «Онлайн») and «Войти по коду». Arrow keys move between items, the focused or hovered item gets a yellow doodle arrow, Esc goes back. A room open in the guest's own Wi-Fi appears above the menu as a sticky-yellow card (`ui/NearbyRooms.tsx`), and on `/join`. Inner pages use a quiet back button («← Паки», «← Игры») or an underlined «на главную» text link.
 
 ### Board (signature)
 The game's centrepiece: grape theme headers pinned to the first column, followed by tilted Rough.js price cells. The column count is set by the longest theme; shorter themes leave empty slots and never borrow the next theme's cells. The TV variant widens the theme column (1.8fr, about 1.75rem titles) and lets rows share the screen's height.

@@ -8,7 +8,7 @@ web
 
 ## Users
 
-Свояк is built for one company: the owner hosts «Своя игра» evenings for their own friends and family. Nobody outside that circle is a target user, and there are no plans to give it to strangers.
+Свояк started as a game for one company and is now growing into a public game for Russian-speaking players across the CIS (not only Kazakhstan): anyone can create a host account and run their own evenings for their friends.
 
 - **Host**: the owner, at a laptop. Picks packs, reads every question aloud, opens the buzzer, judges answers and steers the evening. Often the same person who writes or imports the questions in the editor.
 - **Players**: guests in the room, each on their own phone. They join by QR code in seconds, with no install and no account, and mostly press one button, then type answers in the final.

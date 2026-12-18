@@ -8,6 +8,8 @@ import { Avatar, colorForIndex } from '../design/Avatar.js';
 import { DoodleButton } from '../design/DoodleButton.js';
 import { DoodleField } from '../design/Doodles.js';
 import { RoughFrame } from '../design/rough.js';
+import { useNearbyRooms } from '../net/nearby.js';
+import { NearbyRooms } from '../ui/NearbyRooms.js';
 
 export default function Join() {
   const [params] = useSearchParams();
@@ -20,6 +22,8 @@ export default function Join() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const nameField = useRef<HTMLInputElement>(null);
+  // Пока гость вводит код, рядом может найтись комната из той же Wi-Fi — тогда код не нужен.
+  const nearby = useNearbyRooms(editingCode);
 
   // Код пришёл из QR — гостю остаётся только имя, открываем клавиатуру сразу.
   useEffect(() => {
@@ -71,6 +75,21 @@ export default function Join() {
             Свояк
           </h1>
         </div>
+
+        {editingCode && nearby && nearby.length > 0 && (
+          <section className="grid gap-2">
+            <p className="font-body text-center text-sm font-bold">рядом с вами — нажмите, чтобы войти</p>
+            <NearbyRooms
+              rooms={nearby}
+              onPick={(room) => {
+                setCode(room.code);
+                setEditingCode(false);
+                setError(null);
+              }}
+            />
+            <p className="font-body text-center text-sm font-bold opacity-80">или введите код</p>
+          </section>
+        )}
 
         {editingCode ? (
           <label className="font-body grid gap-1.5 text-sm font-bold">

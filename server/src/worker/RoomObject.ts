@@ -111,6 +111,13 @@ export class RoomObject extends DurableObject<Env> {
     return true;
   }
 
+  /** Коротко о комнате для списка «рядом»: null — её уже нет. */
+  async summary(): Promise<{ phase: RoomState['phase']; players: number; createdAt: number } | null> {
+    const state = this.hub.state;
+    if (!state || this.expired()) return null;
+    return { phase: state.phase, players: state.players.length, createdAt: state.createdAt };
+  }
+
   override async fetch(request: Request): Promise<Response> {
     if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') {
       return new Response('Нужен WebSocket', { status: 426 });

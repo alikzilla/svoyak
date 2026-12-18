@@ -1,3 +1,4 @@
+import { pickNearby, type NearbyEntry } from '../nearby/rooms.js';
 import type { Pack, Result, RoomState } from '@svoyak/shared';
 import { CLOSE_ROOM_GONE } from '@svoyak/shared';
 import { handleApi, type ApiContext } from '../http/api.js';
@@ -205,6 +206,8 @@ export class World {
   /** Подставлять ли вход ведущего-по-умолчанию в запросы без куки. Тесты
    *  входа выключают, чтобы видеть сайт глазами гостя. */
   autoLogin = true;
+  /** Комнаты «в одной сети»: ключ сети → записи, как в `NearbyObject`. */
+  readonly networks = new Map<string, NearbyEntry[]>();
   private defaultCookie: Promise<string> | null = null;
 
   constructor(packs: Pack[] = []) {
@@ -330,6 +333,21 @@ export class World {
             this.mediaPut.delete(key);
             this.mediaSizes.delete(key);
           }
+        },
+      },
+      nearby: {
+        announce: async (key, room) => {
+          this.networks.set(key, [...(this.networks.get(key) ?? []).filter((r) => r.code !== room.code), room]);
+        },
+        list: async (key) => {
+          const entries = this.networks.get(key) ?? [];
+          const summaries = entries.map((entry) => {
+            const state = this.room(entry.code);
+            return state ? { phase: state.phase, players: state.players.length, createdAt: state.createdAt } : null;
+          });
+          const { rooms, gone } = pickNearby(entries, summaries);
+          this.networks.set(key, entries.filter((entry) => !gone.includes(entry.code)));
+          return rooms;
         },
       },
       rooms: {

@@ -1,6 +1,7 @@
 import type { AccountsObject } from './AccountsObject.js';
 import type { LibraryObject } from './LibraryObject.js';
 import type { MediaObject } from './MediaObject.js';
+import type { NearbyObject } from './NearbyObject.js';
 import type { RoomObject } from './RoomObject.js';
 
 export interface Env {
@@ -8,6 +9,7 @@ export interface Env {
   LIBRARY: DurableObjectNamespace<LibraryObject>;
   MEDIA: DurableObjectNamespace<MediaObject>;
   ACCOUNTS: DurableObjectNamespace<AccountsObject>;
+  NEARBY: DurableObjectNamespace<NearbyObject>;
   ASSETS: Fetcher;
   /** Старый пароль ведущего: им хозяин забирает библиотеку, жившую до аккаунтов. */
   HOST_PASSWORD?: string;
@@ -34,3 +36,7 @@ export const roomOf = (env: Env, code: string): DurableObjectStub<RoomObject> =>
 /** Медиа каждого пака — в своём объекте: удалить пак значит стереть объект. */
 export const mediaOf = (env: Env, packId: string): DurableObjectStub<MediaObject> =>
   env.MEDIA.get(env.MEDIA.idFromName(packId));
+
+/** Комнаты одной Wi-Fi сети: объект на сеть, по хэшу её адреса. */
+export const nearbyOf = (env: Env, networkKey: string): DurableObjectStub<NearbyObject> =>
+  env.NEARBY.get(env.NEARBY.idFromName(networkKey));
