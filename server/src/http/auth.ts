@@ -1,15 +1,9 @@
 /**
- * Пароль ведущего. На сайте в интернете редактор, паки с ответами и создание
- * комнат закрыты паролем; игрокам и общему экрану он не нужен. Без пароля в
- * настройках (локальный запуск) всё открыто, как раньше дома.
- *
- * В куке лежит не пароль, а подпись: HMAC-SHA256 от постоянной строки на ключе
- * из пароля. Сменили пароль — все старые входы перестали действовать.
+ * Куки и проверки входа. Аккаунты живут в `accounts/Accounts.ts`; здесь —
+ * то, что нужно HTTP: куки сессии и проверка старого пароля ведущего, которым
+ * хозяин забирает библиотеку, жившую на сайте до аккаунтов.
  */
-export const AUTH_COOKIE = 'svoyak_host';
 const SIGNED_TEXT = 'svoyak-host-v1';
-/** Год: ведущий входит один раз на своём ноутбуке. */
-const MAX_AGE_SECONDS = 365 * 24 * 60 * 60;
 
 const encoder = new TextEncoder();
 
@@ -45,32 +39,32 @@ export function readCookie(request: Request, name: string): string | null {
   return null;
 }
 
-export async function isHost(request: Request, password: string | undefined): Promise<boolean> {
-  if (!password) return true;
-  const cookie = readCookie(request, AUTH_COOKIE);
-  if (!cookie) return false;
-  return sameText(cookie, await sign(password));
-}
-
 export async function checkPassword(attempt: unknown, password: string | undefined): Promise<boolean> {
-  if (!password) return true;
+  if (!password) return false;
   if (typeof attempt !== 'string' || attempt.length > 200) return false;
   return sameText(await sign(attempt), await sign(password));
 }
 
-export async function loginCookie(password: string, secure: boolean): Promise<string> {
+/** Кука сессии ведущего: внутри случайный секрет, на сервере — только его хэш. */
+export const SESSION_COOKIE = 'svoyak_session';
+const SESSION_MAX_AGE_SECONDS = 60 * 24 * 60 * 60;
+
+export function sessionCookie(token: string, secure: boolean): string {
   return [
-    `${AUTH_COOKIE}=${await sign(password)}`,
+    `${SESSION_COOKIE}=${token}`,
     'Path=/',
     'HttpOnly',
     'SameSite=Lax',
-    `Max-Age=${MAX_AGE_SECONDS}`,
+    `Max-Age=${SESSION_MAX_AGE_SECONDS}`,
     ...(secure ? ['Secure'] : []),
   ].join('; ');
 }
 
-export function logoutCookie(secure: boolean): string {
-  return [`${AUTH_COOKIE}=`, 'Path=/', 'HttpOnly', 'SameSite=Lax', 'Max-Age=0', ...(secure ? ['Secure'] : [])].join(
-    '; ',
-  );
+export function clearCookie(name: string, secure: boolean): string {
+  return [`${name}=`, 'Path=/', 'HttpOnly', 'SameSite=Lax', 'Max-Age=0', ...(secure ? ['Secure'] : [])].join('; ');
+}
+
+/** Короткоживущая кука для входа через Google: state против подделки запроса. */
+export function shortCookie(name: string, value: string, secure: boolean): string {
+  return [`${name}=${encodeURIComponent(value)}`, 'Path=/api/auth', 'HttpOnly', 'SameSite=Lax', 'Max-Age=600', ...(secure ? ['Secure'] : [])].join('; ');
 }

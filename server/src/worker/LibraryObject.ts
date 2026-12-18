@@ -81,8 +81,12 @@ export class LibraryObject extends DurableObject<Env> {
     this.library.savePack(pack);
   }
 
-  deletePack(id: string) {
-    return this.library.deletePack(id);
+  deletePack(id: string, mediaSpace?: string) {
+    return this.library.deletePack(id, mediaSpace);
+  }
+
+  setBudget(bytes: number) {
+    this.library.setBudget(bytes);
   }
 
   compose(request: ComposeRequest) {

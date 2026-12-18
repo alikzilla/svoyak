@@ -86,6 +86,11 @@ export class StorageLedger {
     } satisfies Space);
   }
 
+  /** Свой объём для этой библиотеки. Без записи — прежний общий бюджет сайта. */
+  setBudget(bytes: number): void {
+    this.store.put('meta', 'budget', bytes);
+  }
+
   release(spaceId: string): void {
     this.store.delete('spaces', spaceId);
   }
@@ -96,7 +101,7 @@ export class StorageLedger {
       .map((space) => this.live(space))
       .filter((space): space is Space => space !== null)
       .reduce((sum, space) => sum + Math.max(space.bytes ?? 0, space.reservedBytes ?? 0), 0);
-    return { usedBytes, budgetBytes: STORAGE_BUDGET_BYTES };
+    return { usedBytes, budgetBytes: this.store.get<number>('meta', 'budget') ?? STORAGE_BUDGET_BYTES };
   }
 
   fits(bytes: number): boolean {

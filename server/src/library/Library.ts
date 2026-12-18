@@ -116,10 +116,10 @@ export class Library {
 
   /** Удаляет пак. Возвращает, можно ли стереть и его медиа: нельзя, если на
    *  папку пака ссылается другой пак (импорт JSON делает копию со старыми ссылками). */
-  deletePack(id: string): { mediaFree: boolean } {
+  deletePack(id: string, mediaSpace: string = id): { mediaFree: boolean } {
     if (!isSafeId(id)) return { mediaFree: false };
     this.store.delete('packs', id);
-    const prefix = `/uploads/${id}/`;
+    const prefix = `/uploads/${mediaSpace}/`;
     const inUse = this.store
       .list<Pack>('packs')
       .some((pack) => [...collectMediaRefs(pack)].some((src) => src.startsWith(prefix)));
@@ -137,6 +137,10 @@ export class Library {
     }
     this.store.put('meta', 'seeded', true);
     return added;
+  }
+
+  setBudget(bytes: number): void {
+    this.ledger.setBudget(bytes);
   }
 
   storageUsage(): StorageUsage {

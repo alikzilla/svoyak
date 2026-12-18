@@ -1,25 +1,41 @@
-import { handleApi, type ApiContext, type LibraryPort } from '../http/api.js';
+import { handleApi, type AccountsPort, type ApiContext, type LibraryPort } from '../http/api.js';
 import { isSafeId } from '../library/Library.js';
 import { generateRoomCode, isRoomCode } from '../room/roomCode.js';
-import { libraryOf, mediaOf, roomOf, type Env } from './env.js';
+import { accountsOf, libraryOf, mediaOf, roomOf, type Env } from './env.js';
 
 export { RoomObject } from './RoomObject.js';
 export { LibraryObject } from './LibraryObject.js';
 export { MediaObject } from './MediaObject.js';
+export { AccountsObject } from './AccountsObject.js';
 
 /** Сколько раз пробуем новый код, если выпал занятый. */
 const CODE_ATTEMPTS = 20;
 
 function apiContext(env: Env): ApiContext {
   return {
-    library: libraryOf(env) as unknown as LibraryPort,
-    password: env.HOST_PASSWORD,
+    accounts: accountsOf(env) as unknown as AccountsPort,
+    libraryFor: (key) => libraryOf(env, key) as unknown as LibraryPort,
+    legacyPassword: env.HOST_PASSWORD,
+    google:
+      env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET
+        ? { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET }
+        : undefined,
+    apple:
+      env.APPLE_CLIENT_ID && env.APPLE_TEAM_ID && env.APPLE_KEY_ID && env.APPLE_PRIVATE_KEY
+        ? {
+            clientId: env.APPLE_CLIENT_ID,
+            teamId: env.APPLE_TEAM_ID,
+            keyId: env.APPLE_KEY_ID,
+            privateKey: env.APPLE_PRIVATE_KEY,
+          }
+        : undefined,
     media: {
-      async put(packId, fileName, type, body) {
+      async put(packId, fileName, type, body, libraryKey) {
         const response = await mediaOf(env, packId).fetch(`https://media/${encodeURIComponent(fileName)}`, {
           method: 'PUT',
-          // Объект не знает своего имени, а временному пространству оно нужно для самоуничтожения.
-          headers: { 'content-type': type, 'x-space-id': packId },
+          // Объект не знает своего имени, а временному пространству оно нужно для
+          // самоуничтожения — как и библиотека, в чьём журнале записано место.
+          headers: { 'content-type': type, 'x-space-id': packId, 'x-library': libraryKey },
           body,
         });
         const text = await response.text();
