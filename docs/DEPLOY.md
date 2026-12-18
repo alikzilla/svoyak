@@ -69,6 +69,24 @@ pull request — сначала влейте его на GitHub (кнопка **
 Когда оба секрета на месте, на странице входа появится кнопка
 «Продолжить с Google».
 
+**Вход через Apple (необязательно).** Нужен платный аккаунт
+[Apple Developer](https://developer.apple.com/account) (99 $ в год).
+
+1. **Certificates, Identifiers & Profiles** → **Identifiers** → создайте
+   **App ID** с включённым **Sign in with Apple**.
+2. Там же создайте **Services ID** (например, `com.<вы>.svoyak.web`),
+   включите **Sign in with Apple** → **Configure**: основной App ID — из
+   шага 1, **Domains** — `svoyak.<ваше-имя>.workers.dev`, **Return URLs** —
+   `https://svoyak.<ваше-имя>.workers.dev/api/auth/apple/callback`.
+3. **Keys** → новый ключ с **Sign in with Apple** → скачайте файл `.p8`
+   (скачать можно только один раз) и запишите **Key ID**.
+4. В Cloudflare добавьте четыре секрета: `APPLE_CLIENT_ID` (Services ID),
+   `APPLE_TEAM_ID` (Team ID справа вверху в Apple Developer),
+   `APPLE_KEY_ID` и `APPLE_PRIVATE_KEY` (всё содержимое файла `.p8`).
+
+Когда все четыре на месте, появится кнопка «Войти с Apple». Apple работает
+только по HTTPS, поэтому локально (`npm run dev`) его не проверить.
+
 ## Шаг 4. Сыграть
 
 1. Откройте адрес сайта на ноутбуке → **Ведущий** → войдите в аккаунт.
@@ -144,6 +162,10 @@ npx wrangler login
 npm run deploy
 npx wrangler secret put GOOGLE_CLIENT_ID       # необязательно: вход через Google
 npx wrangler secret put GOOGLE_CLIENT_SECRET
+npx wrangler secret put APPLE_CLIENT_ID        # необязательно: вход через Apple
+npx wrangler secret put APPLE_TEAM_ID
+npx wrangler secret put APPLE_KEY_ID
+npx wrangler secret put APPLE_PRIVATE_KEY < AuthKey_XXXX.p8
 ```
 
 Живые логи сайта: `npx wrangler tail`.

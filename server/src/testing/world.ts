@@ -3,6 +3,7 @@ import { CLOSE_ROOM_GONE } from '@svoyak/shared';
 import { handleApi, type ApiContext } from '../http/api.js';
 import { Accounts, LEGACY_LIBRARY } from '../accounts/Accounts.js';
 import { SESSION_COOKIE } from '../http/auth.js';
+import type { AppleConfig, GoogleConfig } from '../http/oauth.js';
 import { Library } from '../library/Library.js';
 import { MemoryStore } from '../library/store.js';
 import { RoomHub, type ConnectionData, type HubConnection } from '../room/RoomHub.js';
@@ -297,7 +298,8 @@ export class World {
 
   /** Сеть для входа через Google в тестах. */
   net: typeof fetch | undefined;
-  google: { clientId: string; clientSecret: string } | undefined;
+  google: GoogleConfig | undefined;
+  apple: AppleConfig | undefined;
 
   context(): ApiContext {
     return {
@@ -305,6 +307,7 @@ export class World {
       libraryFor: (key) => this.libraryFor(key),
       legacyPassword: this.legacyPassword,
       google: this.google,
+      apple: this.apple,
       ...(this.net ? { fetch: this.net } : {}),
       media: {
         put: async (packId, fileName, type, body) => {

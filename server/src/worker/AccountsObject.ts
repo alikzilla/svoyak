@@ -1,5 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
-import { Accounts } from '../accounts/Accounts.js';
+import type { OAuthProvider } from '@svoyak/shared';
+import { Accounts, type ProviderProfile } from '../accounts/Accounts.js';
 import type { Env } from './env.js';
 import { SqlDocStore } from './sqlStore.js';
 
@@ -23,8 +24,8 @@ export class AccountsObject extends DurableObject<Env> {
     return this.accounts.login(email, password);
   }
 
-  loginWithGoogle(profile: { sub: string; email: string; emailVerified: boolean; name: string }) {
-    return this.accounts.loginWithGoogle(profile);
+  loginWithProvider(provider: OAuthProvider, profile: ProviderProfile) {
+    return this.accounts.loginWithProvider(provider, profile);
   }
 
   viewer(token: string | null) {

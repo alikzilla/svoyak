@@ -20,6 +20,15 @@ function GoogleMark() {
   );
 }
 
+/** Яблоко Apple: одноцветное, по их правилам для кнопки «Войти с Apple». */
+function AppleMark() {
+  return (
+    <svg width="16" height="18" viewBox="0 0 814 1000" aria-hidden fill="currentColor">
+      <path d="M788 341c-6 4-108 62-108 190 0 149 131 201 135 203-1 3-21 72-69 142-43 62-88 123-156 123s-86-40-164-40c-77 0-104 41-167 41s-106-57-156-127C45 791 0 666 0 548c0-191 124-292 246-292 65 0 119 43 160 43 39 0 100-46 174-46 28 0 130 3 208 88zM554 159c31-36 52-87 52-137 0-7-1-14-2-20-50 2-109 33-145 75-28 32-54 83-54 134 0 8 1 15 2 18 3 1 9 2 14 2 45 0 101-30 133-72z" />
+    </svg>
+  );
+}
+
 /** Вход и регистрация ведущего. Игрокам сюда не нужно — им хватает кода комнаты. */
 export default function Login() {
   const session = useSession();
@@ -128,11 +137,24 @@ export default function Login() {
           </button>
         </form>
 
-        {session.status === 'ready' && session.google && (
-          <a href={`/api/auth/google?next=${encodeURIComponent(next)}`} className="ws-btn no-underline">
-            <GoogleMark />
-            Продолжить с Google
-          </a>
+        {session.status === 'ready' && (session.google || session.apple) && (
+          <div className="grid gap-2">
+            {session.apple && (
+              <a
+                href={`/api/auth/apple?next=${encodeURIComponent(next)}`}
+                className="ws-btn border-black bg-black text-white no-underline hover:bg-neutral-800"
+              >
+                <AppleMark />
+                Войти с Apple
+              </a>
+            )}
+            {session.google && (
+              <a href={`/api/auth/google?next=${encodeURIComponent(next)}`} className="ws-btn no-underline">
+                <GoogleMark />
+                Продолжить с Google
+              </a>
+            )}
+          </div>
         )}
 
         <Link to="/join" className="ws-help underline">

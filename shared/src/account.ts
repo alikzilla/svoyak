@@ -1,10 +1,13 @@
+/** Внешние провайдеры входа. */
+export type OAuthProvider = 'google' | 'apple';
+
 /** Аккаунт ведущего, как его видит клиент. Пароль и служебные поля сюда не попадают. */
 export interface AccountUser {
   id: string;
   email: string;
   name: string;
-  /** Чем можно войти: пароль, Google или оба. */
-  methods: Array<'password' | 'google'>;
+  /** Чем можно войти: пароль, Google, Apple. */
+  methods: Array<'password' | OAuthProvider>;
   createdAt: number;
 }
 
@@ -13,6 +16,8 @@ export interface SessionInfo {
   user: AccountUser | null;
   /** На сервере настроен вход через Google. */
   google: boolean;
+  /** На сервере настроен вход через Apple. */
+  apple: boolean;
   /** Библиотеку времён пароля ведущего ещё никто не забрал. */
   legacyAvailable: boolean;
 }

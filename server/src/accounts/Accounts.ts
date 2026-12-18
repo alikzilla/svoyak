@@ -1,4 +1,4 @@
-import { checkRegistration, normalizeEmail, type AccountUser } from '@svoyak/shared';
+import { checkRegistration, normalizeEmail, type AccountUser, type OAuthProvider } from '@svoyak/shared';
 import type { DocStore } from '../library/store.js';
 
 /** Ключ библиотеки, что жила на сайте до аккаунтов (один Durable Object «library»). */
@@ -21,8 +21,20 @@ interface StoredUser {
   /** Ключ библиотеки: свой Durable Object у каждого ведущего. */
   libraryKey: string;
   password?: { salt: string; hash: string; iterations: number };
-  googleSub?: string;
+  /** ID пользователя у внешних провайдеров входа (`sub`). */
+  providers?: Partial<Record<OAuthProvider, string>>;
 }
+
+/** Профиль от провайдера входа после обмена кода. */
+export interface ProviderProfile {
+  sub: string;
+  email: string;
+  emailVerified: boolean;
+  name: string;
+}
+
+const PROVIDER_NAME: Record<OAuthProvider, string> = { google: 'Google', apple: 'Apple' };
+const PROVIDERS = Object.keys(PROVIDER_NAME) as OAuthProvider[];
 
 interface StoredSession {
   userId: string;
@@ -82,14 +94,17 @@ const publicUser = (user: StoredUser): AccountUser => ({
   id: user.id,
   email: user.email,
   name: user.name,
-  methods: [...(user.password ? (['password'] as const) : []), ...(user.googleSub ? (['google'] as const) : [])],
+  methods: [
+    ...(user.password ? (['password'] as const) : []),
+    ...PROVIDERS.filter((provider) => user.providers?.[provider] !== undefined),
+  ],
   createdAt: user.createdAt,
 });
 
 const viewerOf = (user: StoredUser): Viewer => ({ user: publicUser(user), libraryKey: user.libraryKey });
 
 /**
- * Аккаунты ведущих: регистрация, вход по паролю и через Google, сессии.
+ * Аккаунты ведущих: регистрация, вход по паролю, через Google и Apple, сессии.
  * Игрокам аккаунт не нужен — они входят в комнату по коду.
  *
  * Проверки уникальности стоят сразу перед записью, без `await` между ними:
@@ -129,7 +144,8 @@ export class Accounts {
     if (!user?.password) {
       // Хэшируем впустую, чтобы по времени ответа нельзя было узнать, есть ли такая почта.
       await pbkdf2(password, 'no-such-user', PBKDF2_ITERATIONS);
-      if (user?.googleSub) return 'Этот аккаунт входит через Google';
+      const provider = PROVIDERS.find((name) => user?.providers?.[name] !== undefined);
+      if (provider) return `Этот аккаунт входит через ${PROVIDER_NAME[provider]}`;
       return wrong;
     }
     const hash = await pbkdf2(password, user.password.salt, user.password.iterations);
@@ -146,24 +162,25 @@ export class Accounts {
   }
 
   /**
-   * Вход через Google. Аккаунт ищется по Google ID, потом по подтверждённой
-   * почте (тогда Google привязывается к существующему аккаунту), иначе создаётся.
+   * Вход через Google или Apple. Аккаунт ищется по ID у провайдера, потом по
+   * подтверждённой почте (тогда провайдер привязывается к существующему
+   * аккаунту), иначе создаётся.
    */
-  async loginWithGoogle(profile: { sub: string; email: string; emailVerified: boolean; name: string }): Promise<SignedIn | string> {
-    const knownId = this.store.get<string>('google', profile.sub);
+  async loginWithProvider(provider: OAuthProvider, profile: ProviderProfile): Promise<SignedIn | string> {
+    const knownId = this.store.get<string>(provider, profile.sub);
     let user = knownId ? this.store.get<StoredUser>('users', knownId) : null;
     if (!user) {
-      if (!profile.emailVerified) return 'Google не подтвердил эту почту';
+      if (!profile.emailVerified) return `${PROVIDER_NAME[provider]} не подтвердил эту почту`;
       const email = normalizeEmail(profile.email);
       const byEmail = this.store.get<string>('emails', email);
       const existing = byEmail ? this.store.get<StoredUser>('users', byEmail) : null;
       if (existing) {
-        user = { ...existing, googleSub: profile.sub };
+        user = { ...existing, providers: { ...existing.providers, [provider]: profile.sub } };
         this.store.put('users', user.id, user);
-        this.store.put('google', profile.sub, user.id);
+        this.store.put(provider, profile.sub, user.id);
       } else {
         const name = profile.name.trim().slice(0, 40) || email.split('@')[0] || 'Ведущий';
-        user = this.createUser(email, name, { googleSub: profile.sub });
+        user = this.createUser(email, name, { providers: { [provider]: profile.sub } });
       }
     }
     return this.startSession(user);
@@ -206,12 +223,15 @@ export class Accounts {
     return viewerOf(updated);
   }
 
-  private createUser(email: string, name: string, extra: Pick<StoredUser, 'password' | 'googleSub'>): StoredUser {
+  private createUser(email: string, name: string, extra: Pick<StoredUser, 'password' | 'providers'>): StoredUser {
     const id = `u${randomHex(8)}`;
     const user: StoredUser = { id, email, name, createdAt: this.now(), libraryKey: `user-${id}`, ...extra };
     this.store.put('users', id, user);
     this.store.put('emails', email, id);
-    if (extra.googleSub) this.store.put('google', extra.googleSub, id);
+    for (const provider of PROVIDERS) {
+      const sub = extra.providers?.[provider];
+      if (sub !== undefined) this.store.put(provider, sub, id);
+    }
     return user;
   }
 

@@ -1,5 +1,5 @@
 /** Таблицы библиотеки: паки, игры, итоги вечеров. */
-export type Table = 'packs' | 'games' | 'results' | 'meta' | 'spaces' | 'users' | 'emails' | 'sessions' | 'google' | 'attempts';
+export type Table = 'packs' | 'games' | 'results' | 'meta' | 'spaces' | 'users' | 'emails' | 'sessions' | 'google' | 'apple' | 'attempts';
 
 /**
  * Хранилище документов по таблицам. Синхронное: в Cloudflare за ним SQLite

@@ -5,7 +5,7 @@ import { claimLegacy, logout, useSession } from '../account/session.js';
 import { PageHeader, Shell } from '../workspace/Shell.js';
 import { Notice } from '../workspace/ui.js';
 
-const METHOD_LABEL = { password: 'почта и пароль', google: 'Google' } as const;
+const METHOD_LABEL = { password: 'почта и пароль', google: 'Google', apple: 'Apple' } as const;
 
 /** Профиль ведущего: кто вошёл, выход и перенос библиотеки времён пароля ведущего. */
 export default function Account() {

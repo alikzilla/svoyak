@@ -25,15 +25,17 @@ import {
   USER_STORAGE_BYTES,
   mediaTypeInfo,
   validatePack,
+  type OAuthProvider,
   type SessionInfo,
 } from '@svoyak/shared';
-import { LEGACY_LIBRARY, type SignedIn, type Viewer } from '../accounts/Accounts.js';
+import { LEGACY_LIBRARY, type ProviderProfile, type SignedIn, type Viewer } from '../accounts/Accounts.js';
+import { APPLE_CALLBACK_ROUTE, oauthRoute, type AppleConfig, type GoogleConfig } from './oauth.js';
 import { planModifierCells } from '../engine/modifiers.js';
 import { isValidPayload } from '../io/payloads.js';
 import { makeBlankPack } from '../packs/blank.js';
 import { isLocalFileName, placeUploads, placementKey, planSpaces, rewriteLocalPacks } from '../rooms/localMedia.js';
 import { isSafeId, type GameSetup, type SetupRequest } from '../library/Library.js';
-import { SESSION_COOKIE, checkPassword, clearCookie, readCookie, sessionCookie, shortCookie } from './auth.js';
+import { SESSION_COOKIE, checkPassword, clearCookie, readCookie, sessionCookie } from './auth.js';
 
 type Awaitable<T> = T | Promise<T>;
 
@@ -107,17 +109,13 @@ export interface RoomsPort {
 export interface AccountsPort {
   register(input: { email: unknown; password: unknown; name: unknown }): Awaitable<SignedIn | string>;
   login(email: unknown, password: unknown): Awaitable<SignedIn | string>;
-  loginWithGoogle(profile: { sub: string; email: string; emailVerified: boolean; name: string }): Awaitable<SignedIn | string>;
+  loginWithProvider(provider: OAuthProvider, profile: ProviderProfile): Awaitable<SignedIn | string>;
   viewer(token: string | null): Awaitable<Viewer | null>;
   logout(token: string | null): Awaitable<void>;
   legacyAvailable(): Awaitable<boolean>;
   claimLegacy(userId: string): Awaitable<Viewer | string>;
 }
 
-export interface GoogleConfig {
-  clientId: string;
-  clientSecret: string;
-}
 
 export interface ApiContext {
   accounts: AccountsPort;
@@ -129,6 +127,8 @@ export interface ApiContext {
   legacyPassword: string | undefined;
   /** Вход через Google; нет — кнопки не будет. */
   google?: GoogleConfig | undefined;
+  /** Вход через Apple; нет — кнопки не будет. */
+  apple?: AppleConfig | undefined;
   /** Сеть для обмена кода Google на профиль; в тестах подменяется. */
   fetch?: typeof fetch;
 }
@@ -160,13 +160,13 @@ export const mediaTypeFor = (fileName: string): string => {
   return found?.[0] ?? 'application/octet-stream';
 };
 
-const json = (status: number, body: unknown, headers: Record<string, string> = {}): Response =>
+export const json = (status: number, body: unknown, headers: Record<string, string> = {}): Response =>
   new Response(JSON.stringify(body), {
     status,
     headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers },
   });
 
-const error = (status: number, message: string): Response => json(status, { error: message });
+export const error = (status: number, message: string): Response => json(status, { error: message });
 
 async function readJson(request: Request): Promise<unknown> {
   try {
@@ -293,23 +293,8 @@ export async function handleApi(request: Request, ctx: ApiContext): Promise<Resp
   return error(404, 'Нет такого адреса');
 }
 
-const OAUTH_COOKIE = 'svoyak_oauth';
-const GOOGLE_AUTH = 'https://accounts.google.com/o/oauth2/v2/auth';
-const GOOGLE_TOKEN = 'https://oauth2.googleapis.com/token';
-const GOOGLE_USERINFO = 'https://openidconnect.googleapis.com/v1/userinfo';
-
-/** Куда вернуть после входа: только свой адрес, не `//чужой.сайт`. */
-const safeNext = (raw: string | null): string =>
-  raw && raw.startsWith('/') && !raw.startsWith('//') && !raw.startsWith('/\\') ? raw.slice(0, 300) : '/';
-
-const redirect = (location: string, cookies: string[] = []): Response => {
-  const headers = new Headers({ location, 'cache-control': 'no-store' });
-  for (const cookie of cookies) headers.append('set-cookie', cookie);
-  return new Response(null, { status: 302, headers });
-};
-
 /** Вход завершён: кука сессии и аккаунт в ответе. У нового ведущего — свой объём облака. */
-async function signedIn(ctx: ApiContext, signed: SignedIn, secure: boolean, status = 200): Promise<Response> {
+export async function signedIn(ctx: ApiContext, signed: SignedIn, secure: boolean, status = 200): Promise<Response> {
   if (signed.libraryKey !== LEGACY_LIBRARY) await ctx.libraryFor(signed.libraryKey).setBudget(USER_STORAGE_BYTES);
   return json(status, { user: signed.user }, { 'set-cookie': sessionCookie(signed.token, secure) });
 }
@@ -319,14 +304,19 @@ async function authRoute(request: Request, ctx: ApiContext, route: string, url: 
   const token = readCookie(request, SESSION_COOKIE);
 
   // Запрос с чужого сайта не должен входить, выходить или регистрировать от имени гостя.
+  // Исключение — Apple: он возвращает ведущего формой со своего домена, а
+  // подлинность там проверяют state и nonce.
   const origin = request.headers.get('origin');
-  if (request.method !== 'GET' && origin !== null && origin !== url.origin) return error(403, 'Запрос с чужого сайта');
+  if (request.method !== 'GET' && origin !== null && origin !== url.origin && route !== APPLE_CALLBACK_ROUTE) {
+    return error(403, 'Запрос с чужого сайта');
+  }
 
   if (route === 'GET /api/session') {
     const viewer = await ctx.accounts.viewer(token);
     const info: SessionInfo = {
       user: viewer?.user ?? null,
       google: Boolean(ctx.google),
+      apple: Boolean(ctx.apple),
       legacyAvailable: Boolean(ctx.legacyPassword) && (await ctx.accounts.legacyAvailable()),
     };
     return json(200, info);
@@ -364,57 +354,8 @@ async function authRoute(request: Request, ctx: ApiContext, route: string, url: 
     return json(200, { user: result.user });
   }
 
-  if (route === 'GET /api/auth/google') {
-    if (!ctx.google) return error(404, 'Вход через Google не настроен');
-    const state = crypto.randomUUID();
-    const next = safeNext(url.searchParams.get('next'));
-    const target = new URL(GOOGLE_AUTH);
-    target.searchParams.set('client_id', ctx.google.clientId);
-    target.searchParams.set('redirect_uri', `${url.origin}/api/auth/google/callback`);
-    target.searchParams.set('response_type', 'code');
-    target.searchParams.set('scope', 'openid email profile');
-    target.searchParams.set('state', state);
-    target.searchParams.set('prompt', 'select_account');
-    return redirect(target.toString(), [shortCookie(OAUTH_COOKIE, `${state}|${next}`, secure)]);
-  }
-
-  if (route === 'GET /api/auth/google/callback') {
-    if (!ctx.google) return error(404, 'Вход через Google не настроен');
-    const [expected, next] = (readCookie(request, OAUTH_COOKIE) ?? '').split('|');
-    const clear = clearCookie(OAUTH_COOKIE, secure).replace('Path=/', 'Path=/api/auth');
-    const fail = (reason: string) => redirect(`/login?error=${encodeURIComponent(reason)}`, [clear]);
-    const code = url.searchParams.get('code');
-    if (!expected || url.searchParams.get('state') !== expected) return fail('Вход через Google устарел, попробуйте ещё раз');
-    if (!code) return fail('Google не пустил: вход отменён');
-    const net = ctx.fetch ?? fetch;
-    const tokenResponse = await net(GOOGLE_TOKEN, {
-      method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        code,
-        client_id: ctx.google.clientId,
-        client_secret: ctx.google.clientSecret,
-        redirect_uri: `${url.origin}/api/auth/google/callback`,
-        grant_type: 'authorization_code',
-      }),
-    });
-    if (!tokenResponse.ok) return fail('Google не подтвердил вход');
-    const { access_token: accessToken } = (await tokenResponse.json()) as { access_token?: string };
-    if (!accessToken) return fail('Google не подтвердил вход');
-    const profileResponse = await net(GOOGLE_USERINFO, { headers: { authorization: `Bearer ${accessToken}` } });
-    if (!profileResponse.ok) return fail('Не удалось получить профиль Google');
-    const profile = (await profileResponse.json()) as { sub?: string; email?: string; email_verified?: boolean; name?: string };
-    if (!profile.sub || !profile.email) return fail('Google не отдал почту');
-    const result = await ctx.accounts.loginWithGoogle({
-      sub: profile.sub,
-      email: profile.email,
-      emailVerified: profile.email_verified === true,
-      name: profile.name ?? '',
-    });
-    if (typeof result === 'string') return fail(result);
-    if (result.libraryKey !== LEGACY_LIBRARY) await ctx.libraryFor(result.libraryKey).setBudget(USER_STORAGE_BYTES);
-    return redirect(safeNext(next ?? null), [clear, sessionCookie(result.token, secure)]);
-  }
+  const oauth = await oauthRoute(request, ctx, route, url, secure);
+  if (oauth) return oauth;
 
   return error(404, 'Нет такого адреса');
 }

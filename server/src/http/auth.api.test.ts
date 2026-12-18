@@ -36,7 +36,7 @@ describe('аккаунты ведущих', () => {
     const world = guest();
     expect((await world.fetch(`${base}/api/packs`)).status).toBe(401);
     expect((await post(world, '/api/rooms', { packId: 'нет' })).status).toBe(401);
-    expect(await session(world)).toEqual({ user: null, google: false, legacyAvailable: false });
+    expect(await session(world)).toEqual({ user: null, google: false, apple: false, legacyAvailable: false });
   });
 
   it('регистрация входит сразу и даёт куку без пароля внутри', async () => {
@@ -262,5 +262,130 @@ describe('вход через Google', () => {
       headers: { cookie: cookieOf(start) },
     });
     expect(done.headers.get('location')).toBe('/');
+  });
+});
+
+describe('вход через Apple', () => {
+  const b64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  const idToken = (claims: Record<string, unknown>) => `${b64({ alg: 'RS256' })}.${b64(claims)}.подпись`;
+
+  async function appleWorld(claimsFor: (nonce: string) => Record<string, unknown>) {
+    const pair = (await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify'])) as { publicKey: CryptoKey; privateKey: CryptoKey };
+    const pkcs8 = Buffer.from(await crypto.subtle.exportKey('pkcs8', pair.privateKey)).toString('base64');
+    const world = guest();
+    world.apple = {
+      clientId: 'com.svoyak.web',
+      teamId: 'TEAM123',
+      keyId: 'KEY123',
+      privateKey: `-----BEGIN PRIVATE KEY-----\n${pkcs8}\n-----END PRIVATE KEY-----`,
+    };
+    const secrets: string[] = [];
+    let nonce = '';
+    world.net = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input) !== 'https://appleid.apple.com/auth/token') return new Response('нет', { status: 404 });
+      secrets.push(new URLSearchParams(String(init?.body)).get('client_secret') ?? '');
+      return Response.json({ id_token: idToken(claimsFor(nonce)) });
+    }) as typeof fetch;
+    return { world, secrets, publicKey: pair.publicKey, setNonce: (value: string) => (nonce = value) };
+  }
+
+  const baseClaims = (nonce: string) => ({
+    iss: 'https://appleid.apple.com',
+    aud: 'com.svoyak.web',
+    exp: Math.floor(Date.now() / 1000) + 600,
+    sub: 'apple-1',
+    email: 'relay@privaterelay.appleid.com',
+    email_verified: 'true',
+    nonce,
+  });
+
+  async function appleLogin(
+    setup: Awaited<ReturnType<typeof appleWorld>>,
+    form: Record<string, string> = {},
+  ): Promise<Response> {
+    const start = await setup.world.fetch(`${base}/api/auth/apple?next=/editor`);
+    expect(start.status).toBe(302);
+    const location = new URL(start.headers.get('location') ?? '');
+    expect(location.host).toBe('appleid.apple.com');
+    expect(location.searchParams.get('response_mode')).toBe('form_post');
+    expect(start.headers.get('set-cookie')).toContain('SameSite=None');
+    setup.setNonce(location.searchParams.get('nonce') ?? '');
+    const body = new URLSearchParams({ code: 'abc', state: location.searchParams.get('state') ?? '', ...form });
+    return setup.world.fetch(`${base}/api/auth/apple/callback`, {
+      method: 'POST',
+      headers: {
+        cookie: cookieOf(start),
+        origin: 'https://appleid.apple.com',
+        'content-type': 'application/x-www-form-urlencoded',
+      },
+      body,
+    });
+  }
+
+  const sessionFrom = (response: Response) =>
+    response.headers
+      .getSetCookie()
+      .find((cookie) => cookie.startsWith('svoyak_session='))
+      ?.split(';')[0];
+
+  it('создаёт аккаунт с именем из первой формы и возвращает обратно', async () => {
+    const setup = await appleWorld(baseClaims);
+    expect((await session(setup.world)).apple).toBe(true);
+    const done = await appleLogin(setup, { user: JSON.stringify({ name: { firstName: 'Алихан', lastName: 'Н.' } }) });
+    expect(done.status).toBe(302);
+    expect(done.headers.get('location')).toBe('/editor');
+    expect((await session(setup.world, sessionFrom(done))).user).toMatchObject({
+      email: 'relay@privaterelay.appleid.com',
+      name: 'Алихан Н.',
+      methods: ['apple'],
+    });
+  });
+
+  it('подписывает client_secret ключом .p8 по правилам Apple', async () => {
+    const setup = await appleWorld(baseClaims);
+    await appleLogin(setup);
+    const [secret] = setup.secrets;
+    const [header, payload, signature] = (secret ?? '').split('.');
+    expect(JSON.parse(Buffer.from(header ?? '', 'base64url').toString())).toEqual({ alg: 'ES256', kid: 'KEY123' });
+    expect(JSON.parse(Buffer.from(payload ?? '', 'base64url').toString())).toMatchObject({
+      iss: 'TEAM123',
+      aud: 'https://appleid.apple.com',
+      sub: 'com.svoyak.web',
+    });
+    const valid = await crypto.subtle.verify(
+      { name: 'ECDSA', hash: 'SHA-256' },
+      setup.publicKey,
+      Buffer.from(signature ?? '', 'base64url'),
+      new TextEncoder().encode(`${header}.${payload}`),
+    );
+    expect(valid).toBe(true);
+  });
+
+  it('не пускает, если nonce или адресат в id_token чужие', async () => {
+    for (const bad of [{ nonce: 'чужой' }, { aud: 'com.other.app' }, { exp: 1 }]) {
+      const setup = await appleWorld((nonce) => ({ ...baseClaims(nonce), ...bad }));
+      const done = await appleLogin(setup);
+      expect(done.headers.get('location')).toMatch(/^\/login\?error=/);
+      expect(sessionFrom(done)).toBeUndefined();
+    }
+  });
+
+  it('не пускает с чужим state', async () => {
+    const setup = await appleWorld(baseClaims);
+    const start = await setup.world.fetch(`${base}/api/auth/apple`);
+    const done = await setup.world.fetch(`${base}/api/auth/apple/callback`, {
+      method: 'POST',
+      headers: { cookie: cookieOf(start), 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ code: 'abc', state: 'подделка' }),
+    });
+    expect(done.headers.get('location')).toMatch(/^\/login\?error=/);
+    expect(setup.secrets).toEqual([]);
+  });
+
+  it('привязывается к аккаунту с той же почтой', async () => {
+    const setup = await appleWorld((nonce) => ({ ...baseClaims(nonce), email: 'ali@example.com' }));
+    await register(setup.world);
+    const done = await appleLogin(setup);
+    expect((await session(setup.world, sessionFrom(done))).user?.methods).toEqual(['password', 'apple']);
   });
 });

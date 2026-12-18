@@ -14,6 +14,11 @@ export interface Env {
   /** Вход через Google (необязательно): OAuth-клиент из Google Cloud Console. */
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
+  /** Вход через Apple (необязательно): Services ID, Team ID, ID ключа и сам ключ `.p8`. */
+  APPLE_CLIENT_ID?: string;
+  APPLE_TEAM_ID?: string;
+  APPLE_KEY_ID?: string;
+  APPLE_PRIVATE_KEY?: string;
 }
 
 /** Библиотека ведущего: свой объект на каждый аккаунт. `library` — старая, общая. */
