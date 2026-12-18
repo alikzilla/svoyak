@@ -29,5 +29,19 @@
     // Режим «в одной сети»: какие комнаты открыты за каким роутером.
     { "tag": "v3", "new_sqlite_classes": ["NearbyObject"] }
   ],
-  "observability": { "enabled": true }
+  "observability": { "enabled": true },
+  // Сборки веток в Cloudflare запускают `wrangler preview`, а ему нужен этот блок.
+  // Превью не наследуют привязки, поэтому объекты повторены здесь. Классы и миграции
+  // остаются наверху; у каждого превью свои пустые хранилища, данные игроков не трогаются.
+  "previews": {
+    "durable_objects": {
+      "bindings": [
+        { "name": "ROOM", "class_name": "RoomObject" },
+        { "name": "LIBRARY", "class_name": "LibraryObject" },
+        { "name": "MEDIA", "class_name": "MediaObject" },
+        { "name": "ACCOUNTS", "class_name": "AccountsObject" },
+        { "name": "NEARBY", "class_name": "NearbyObject" }
+      ]
+    }
+  }
 }
