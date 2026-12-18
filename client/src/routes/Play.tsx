@@ -24,6 +24,8 @@ import { FinalPlayer } from '../ui/FinalPlayer.js';
 import { ModifierScene } from '../ui/scenes/ModifierScene.js';
 import { ReactionBar } from '../ui/ReactionBar.js';
 import { ActivationGate } from '../ui/ActivationGate.js';
+import { AdSlot } from '../ads/AdSlot.js';
+import { gamePlacement } from '../ads/config.js';
 
 /** Подписи ожидания: пустой экран не должен быть немым. */
 const WAIT_HINT: Partial<Record<string, string>> = {
@@ -315,6 +317,7 @@ function WaitScreen({ view, answering }: { view: PlayerView; answering: PlayerPu
       : answering
         ? `отвечает ${answering.name}`
         : (WAIT_HINT[view.phase] ?? 'идёт игра');
+  const placement = gamePlacement(view.phase);
 
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-4 text-center">
@@ -340,6 +343,8 @@ function WaitScreen({ view, answering }: { view: PlayerView; answering: PlayerPu
           Говорите ответ вслух — ведущий слушает
         </p>
       )}
+      {/* Реклама — только в лобби и между раундами, никогда во время вопроса. */}
+      {placement && <AdSlot placement={placement} className="mt-2 max-w-sm" />}
     </div>
   );
 }

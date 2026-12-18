@@ -5,6 +5,7 @@ import { ACCOUNT_LIMITS } from '@svoyak/shared';
 import { login, register, safeNext, useSession } from '../account/session.js';
 import { Shell } from '../workspace/Shell.js';
 import { Notice, Segmented } from '../workspace/ui.js';
+import { LegalLinks } from '../legal/LegalLinks.js';
 
 type Mode = 'login' | 'register';
 
@@ -157,9 +158,22 @@ export default function Login() {
           </div>
         )}
 
+        <p className="ws-help">
+          Входя или создавая аккаунт, в том числе через Google или Apple, вы принимаете{' '}
+          <Link to="/terms" className="underline">
+            пользовательское соглашение
+          </Link>{' '}
+          и соглашаетесь на обработку данных по{' '}
+          <Link to="/privacy" className="underline">
+            политике конфиденциальности
+          </Link>
+          .
+        </p>
+
         <Link to="/join" className="ws-help underline">
           Я игрок — войти в комнату по коду
         </Link>
+        <LegalLinks className="ws-help" />
       </div>
     </Shell>
   );

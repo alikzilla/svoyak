@@ -13,6 +13,10 @@ import { isMuted, setMuted, unlockAudio } from '../net/sounds.js';
 import { setCalm, useCalm } from '../settings/calm.js';
 import { useThemePref, type ThemePref } from '../workspace/theme.js';
 import { plural } from '../history/plural.js';
+import { AdSlot } from '../ads/AdSlot.js';
+import { ADS, adsLive } from '../ads/config.js';
+import { LegalLinks } from '../legal/LegalLinks.js';
+import { setConsent, useConsent } from '../legal/consent.js';
 
 type Panel = 'main' | 'play' | 'settings';
 
@@ -89,9 +93,13 @@ export default function Landing() {
         </div>
       </main>
 
+      {/* Баннер — под меню, а не между пунктами: меню остаётся меню. */}
+      <AdSlot placement="menu" className="relative mb-4 max-w-md" />
+
       <footer className="relative grid justify-items-center gap-2">
         <ServerStatus />
         <p className="font-body text-soft text-xs font-bold">↑ ↓ — выбрать · Enter — открыть · Esc — назад</p>
+        <LegalLinks className="font-body text-xs font-bold opacity-80" />
       </footer>
     </div>
   );
@@ -376,6 +384,7 @@ function SettingsPanel({ onBack }: { onBack: () => void }) {
   const [muted, setMutedState] = useState(isMuted);
   const calm = useCalm();
   const [theme, setTheme] = useThemePref();
+  const consent = useConsent();
 
   return (
     <>
@@ -401,6 +410,14 @@ function SettingsPanel({ onBack }: { onBack: () => void }) {
           on={!calm}
           onToggle={() => setCalm(!calm)}
         />
+        {adsLive(ADS) && (
+          <SettingRow
+            title="Рекламные cookies"
+            hint="баннеры, которые оплачивают сервер"
+            on={consent?.ads === true}
+            onToggle={() => setConsent(consent?.ads !== true)}
+          />
+        )}
         <div className="grid gap-2 rounded-2xl px-3 py-3">
           <span className="grid">
             <span className="font-pop text-lg font-black">Тема ведущего</span>
