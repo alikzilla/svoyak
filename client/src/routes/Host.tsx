@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { Check, ChevronRight, Copy, FolderOpen, Library, Play, Undo2, Unlock } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { Check, ChevronRight, Copy, FolderOpen, Globe, Library, Play, Undo2, Unlock, Wifi } from 'lucide-react';
 import type {
   CreateRoomResult,
+  GameMode,
   GameRecipe,
   GameSummary,
   PackSummary,
@@ -27,7 +28,7 @@ import { SettingsPanel } from '../ui/host/SettingsPanel.js';
 import { UploadProgress } from '../ui/host/UploadProgress.js';
 import { useSetupPacks } from '../ui/host/useSetupPacks.js';
 import { startUploads, useUploads, useUploadsState } from '../local/useUploads.js';
-import { saveSession } from '../net/session.js';
+import { saveSession, useStoredSession } from '../net/session.js';
 import { useHostRoom } from '../net/useRoom.js';
 import { QrCode } from '../ui/QrCode.js';
 import { PlayerLedger } from '../ui/PlayerLedger.js';
@@ -204,6 +205,8 @@ function SetupForm({
   setup: ReturnType<typeof useSetupPacks>;
   openFile: (file: File) => Promise<string | null>;
 }) {
+  const [params] = useSearchParams();
+  const [mode, setMode] = useState<GameMode>(params.get('mode') === 'nearby' ? 'nearby' : 'online');
   const [source, setSource] = useState<Source>('packs');
   const [recipe, setRecipe] = useState<GameRecipe | null>(null);
   const [settings, setSettings] = useState<RoomSettings>(DEFAULT_SETTINGS);
@@ -279,6 +282,7 @@ function SetupForm({
     const result = await ask<CreateRoomResult>('room:create', {
       ...payload,
       settings,
+      mode,
       ...(local ? { localPacks: local.localPacks, localMedia: local.localMedia } : {}),
     });
     setCreating(false);
@@ -295,7 +299,14 @@ function SetupForm({
         memory: local.memory,
       });
     }
-    saveSession({ role: 'host', code: result.data.code, token: result.data.hostToken, playerId: null });
+    saveSession({
+      role: 'host',
+      code: result.data.code,
+      token: result.data.hostToken,
+      playerId: null,
+      mode,
+      ...(result.data.nearby !== undefined ? { nearby: result.data.nearby } : {}),
+    });
   };
 
   const blocker = !connected
@@ -327,6 +338,8 @@ function SetupForm({
     <>
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="grid min-w-0 gap-6">
+          <ModePicker value={mode} onChange={setMode} />
+
           {games.length > 0 && (
             <Segmented<Source>
               label="Что играем"
@@ -509,6 +522,52 @@ function SetupForm({
   );
 }
 
+const MODES: Array<{ value: GameMode; icon: ReactNode; title: string; hint: string }> = [
+  {
+    value: 'online',
+    icon: <Globe aria-hidden />,
+    title: 'Онлайн',
+    hint: 'Гости входят откуда угодно: по коду, ссылке или QR. Подходит для игры по видеосвязи.',
+  },
+  {
+    value: 'nearby',
+    icon: <Wifi aria-hidden />,
+    title: 'В одной сети',
+    hint: 'Все в одной Wi-Fi: гости увидят комнату у себя на главном экране и войдут без кода.',
+  },
+];
+
+/** Режим игры: как гости найдут комнату. Остальная игра одинакова. */
+function ModePicker({ value, onChange }: { value: GameMode; onChange: (mode: GameMode) => void }) {
+  return (
+    <section className="ws-card">
+      <header className="ws-card-head">
+        <h2 className="ws-card-title">Как играем</h2>
+      </header>
+      <div className="grid gap-1 px-3 py-2 sm:grid-cols-2" role="radiogroup" aria-label="Режим игры">
+        {MODES.map((mode) => (
+          <label key={mode.value} className="ws-option">
+            <input
+              type="radio"
+              name="game-mode"
+              className="ws-check"
+              checked={value === mode.value}
+              onChange={() => onChange(mode.value)}
+            />
+            <span className="grid min-w-0 flex-1 gap-0.5">
+              <span className="flex items-center gap-2 text-[0.9375rem] font-medium [&>svg]:size-4">
+                {mode.icon}
+                {mode.title}
+              </span>
+              <span className="text-ws-soft text-[0.8125rem]">{mode.hint}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 function SavedComposition({ gameId, loadPack }: { gameId: string; loadPack: PackLoader }) {
   const [resolution, setResolution] = useState<RecipeResolution | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -545,6 +604,8 @@ function LobbyScreen({
   connected: boolean;
 }) {
   const canStart = view.players.length > 0;
+  const session = useStoredSession('host');
+  const nearby = session?.code === view.code && session.mode === 'nearby' ? (session.nearby ?? false) : null;
 
   return (
     <Shell
@@ -557,7 +618,11 @@ function LobbyScreen({
     >
       <PageHeader
         title={view.packTitle}
-        description="Комната открыта. Гости входят по QR-коду — когда все в списке, начинайте."
+        description={
+          nearby
+            ? 'Комната открыта. Гости в этой Wi-Fi увидят её на главном экране, остальные войдут по QR-коду. Когда все в списке, начинайте.'
+            : 'Комната открыта. Гости входят по QR-коду — когда все в списке, начинайте.'
+        }
         actions={
           <>
             {view.canUndo && (
@@ -585,6 +650,15 @@ function LobbyScreen({
           </>
         }
       />
+
+      {nearby === false && (
+        <div className="mb-6">
+          <Notice tone="info">
+            Не получилось определить вашу Wi-Fi сеть, поэтому комнату не видно в списке «Рядом». Гости войдут по
+            коду или QR, как в онлайн-игре.
+          </Notice>
+        </div>
+      )}
 
       <div className="grid items-start gap-6 lg:grid-cols-[20rem_minmax(0,1fr)]">
         <JoinCard code={view.code} joinUrl={view.joinUrl} />

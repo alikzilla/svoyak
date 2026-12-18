@@ -38,6 +38,26 @@ export interface CreateRoomPayload {
   localPacks?: Pack[];
   /** Только файлы тем, вошедших в игру, и только до `MAX_MEDIA_BYTES`. */
   localMedia?: LocalMediaFile[];
+  /** Как гости найдут комнату. Нет поля — онлайн, как раньше. */
+  mode?: GameMode;
+}
+
+/**
+ * Режим игры. Онлайн — гости входят по коду или ссылке откуда угодно.
+ * В одной сети — комната ещё и сама показывается всем, кто сидит в той же
+ * Wi-Fi, что и ведущий: на главном экране и на экране входа, без кода.
+ */
+export type GameMode = 'online' | 'nearby';
+
+/** Комната, открытая в той же сети, что и гость. */
+export interface NearbyRoom {
+  code: string;
+  /** Имя ведущего из аккаунта. */
+  host: string;
+  /** Название игры: пак или собранный вечер. */
+  title: string;
+  players: number;
+  createdAt: number;
 }
 
 export interface SetRecipePayload {
@@ -57,6 +77,9 @@ export interface CreateRoomResult {
   hostToken: string;
   /** Есть, только если комната создана с локальными паками. */
   uploads?: UploadTarget[];
+  /** Режим «в одной сети»: true — комнату видно гостям этой Wi-Fi,
+   *  false — сеть ведущего не определилась, гости войдут только по коду. */
+  nearby?: boolean;
 }
 
 export interface JoinRoomPayload {

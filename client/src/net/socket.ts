@@ -161,6 +161,7 @@ class RoomSocket {
       code: body.code,
       hostToken: body.hostToken,
       ...(Array.isArray(body.uploads) ? { uploads: body.uploads } : {}),
+      ...(typeof body.nearby === 'boolean' ? { nearby: body.nearby } : {}),
     };
     const joined = await new Promise<Result<unknown>>((resolve) => {
       void this.request('room:rejoin', { code: created.code, token: created.hostToken, role: 'host' }, (result) =>

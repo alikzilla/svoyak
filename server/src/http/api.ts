@@ -10,6 +10,7 @@ import type {
   Media,
   ModifierKind,
   ModifierPlan,
+  NearbyRoom,
   Pack,
   PackSummary,
   RecipeResolution,
@@ -32,6 +33,7 @@ import { LEGACY_LIBRARY, type ProviderProfile, type SignedIn, type Viewer } from
 import { APPLE_CALLBACK_ROUTE, oauthRoute, type AppleConfig, type GoogleConfig } from './oauth.js';
 import { planModifierCells } from '../engine/modifiers.js';
 import { isValidPayload } from '../io/payloads.js';
+import { clientAddress, networkKey } from '../nearby/networkKey.js';
 import { makeBlankPack } from '../packs/blank.js';
 import { isLocalFileName, placeUploads, placementKey, planSpaces, rewriteLocalPacks } from '../rooms/localMedia.js';
 import { isSafeId, type GameSetup, type SetupRequest } from '../library/Library.js';
@@ -106,6 +108,13 @@ export interface RoomsPort {
   create(room: NewRoomRequest): Promise<CreateRoomResult>;
 }
 
+/** Комнаты, открытые в одной Wi-Fi сети. Ключ сети — хэш, см. `networkKey`. */
+export interface NearbyPort {
+  announce(networkKey: string, room: Omit<NearbyRoom, 'players'>): Promise<void>;
+  /** Только комнаты, которые ещё ждут гостей в лобби. */
+  list(networkKey: string): Promise<NearbyRoom[]>;
+}
+
 export interface AccountsPort {
   register(input: { email: unknown; password: unknown; name: unknown }): Awaitable<SignedIn | string>;
   login(email: unknown, password: unknown): Awaitable<SignedIn | string>;
@@ -123,6 +132,8 @@ export interface ApiContext {
   libraryFor(key: string): LibraryPort;
   media: MediaPort;
   rooms: RoomsPort;
+  /** Режим «в одной сети»; нет — комнаты находятся только по коду. */
+  nearby?: NearbyPort | undefined;
   /** Старый пароль ведущего: им хозяин забирает библиотеку, жившую до аккаунтов. */
   legacyPassword: string | undefined;
   /** Вход через Google; нет — кнопки не будет. */
@@ -238,6 +249,18 @@ export async function handleApi(request: Request, ctx: ApiContext): Promise<Resp
   const route = `${method} /api/${parts.join('/')}`;
 
   if (route === 'GET /api/health') return json(200, { ok: true });
+
+  // Комнаты в той же Wi-Fi: гостям аккаунт не нужен, как и для входа по коду.
+  if (route === 'GET /api/nearby') {
+    const key = await networkKey(clientAddress(request));
+    if (!ctx.nearby || key === null) return json(200, { rooms: [] });
+    try {
+      return json(200, { rooms: await ctx.nearby.list(key) });
+    } catch (cause) {
+      console.error(`[api] ${route}:`, cause);
+      return json(200, { rooms: [] });
+    }
+  }
 
   if (parts[0] === 'auth' || route === 'GET /api/session') {
     try {
@@ -434,7 +457,25 @@ async function createRoom(request: Request, ctx: Scope, origin: string): Promise
     for (const spaceId of tempSpaces) await library.releaseSpace(spaceId);
     throw cause;
   }
-  return json(201, local ? { ...created, uploads } : created);
+  const nearby = payload.mode === 'nearby' ? await announceNearby(request, ctx, created.code, setup.pack.title) : undefined;
+  return json(201, {
+    ...created,
+    ...(local ? { uploads } : {}),
+    ...(nearby !== undefined ? { nearby } : {}),
+  });
+}
+
+/** Показать комнату гостям той же сети. Сбой здесь не мешает играть по коду. */
+async function announceNearby(request: Request, ctx: Scope, code: string, title: string): Promise<boolean> {
+  const key = await networkKey(clientAddress(request));
+  if (!ctx.nearby || key === null) return false;
+  try {
+    await ctx.nearby.announce(key, { code, host: ctx.viewer.user.name, title, createdAt: Date.now() });
+    return true;
+  } catch (cause) {
+    console.error('[api] nearby:', cause);
+    return false;
+  }
 }
 
 /** Заливка медиа локальных паков во временные пространства комнаты. */

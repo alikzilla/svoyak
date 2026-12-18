@@ -1,10 +1,12 @@
 import { lazy, StrictMode, Suspense, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createBrowserRouter, RouterProvider } from 'react-router-dom';
+import { MotionConfig } from 'framer-motion';
 import './design/fonts.js';
 import './index.css';
 import { RouteError } from './ui/RouteError.js';
 import { AuthGate } from './ui/AuthGate.js';
+import { applyCalm, readCalm, useCalm } from './settings/calm.js';
 
 // Каждый экран — свой чанк: телефон игрока не качает редактор, перетаскивание
 // и стиль-гид, которые ему никогда не понадобятся.
@@ -48,11 +50,23 @@ const router = createBrowserRouter([
   },
 ]);
 
+/** Спокойный режим из настроек гасит пружины framer-motion на всех экранах. */
+function App() {
+  const calm = useCalm();
+  return (
+    <MotionConfig reducedMotion={calm ? 'always' : 'user'}>
+      <RouterProvider router={router} />
+    </MotionConfig>
+  );
+}
+
+applyCalm(readCalm());
+
 const rootEl = document.getElementById('root');
 if (!rootEl) throw new Error('Не найден корневой элемент #root');
 
 createRoot(rootEl).render(
   <StrictMode>
-    <RouterProvider router={router} />
+    <App />
   </StrictMode>,
 );

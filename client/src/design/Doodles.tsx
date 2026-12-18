@@ -17,6 +17,8 @@ const SHAPES: Record<string, string> = {
   speaker: 'M8 24 L20 24 L34 12 L34 48 L20 36 L8 36 Z M42 20 q8 10 0 20 M50 14 q12 16 0 32',
   mute: 'M8 24 L20 24 L34 12 L34 48 L20 36 L8 36 Z M44 22 L58 38 M58 22 L44 38',
   arrow: 'M6 40 q18 -30 44 -22 M38 12 l12 6 l-8 10',
+  wifi: 'M8 26 q22 -20 44 0 M16 35 q14 -12 28 0 M24 44 q6 -5 12 0 M30 52 l0 0.5',
+  globe: 'M30 6 a24 24 0 1 0 1 0 M7 30 L53 30 M30 6 q-15 24 0 48 M30 6 q15 24 0 48',
 };
 
 export type DoodleName = keyof typeof SHAPES;

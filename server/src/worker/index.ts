@@ -1,12 +1,14 @@
 import { handleApi, type AccountsPort, type ApiContext, type LibraryPort } from '../http/api.js';
 import { isSafeId } from '../library/Library.js';
+import { pickNearby } from '../nearby/rooms.js';
 import { generateRoomCode, isRoomCode } from '../room/roomCode.js';
-import { accountsOf, libraryOf, mediaOf, roomOf, type Env } from './env.js';
+import { accountsOf, libraryOf, mediaOf, nearbyOf, roomOf, type Env } from './env.js';
 
 export { RoomObject } from './RoomObject.js';
 export { LibraryObject } from './LibraryObject.js';
 export { MediaObject } from './MediaObject.js';
 export { AccountsObject } from './AccountsObject.js';
+export { NearbyObject } from './NearbyObject.js';
 
 /** Сколько раз пробуем новый код, если выпал занятый. */
 const CODE_ATTEMPTS = 20;
@@ -50,6 +52,19 @@ function apiContext(env: Env): ApiContext {
       },
       async deleteAll(packId) {
         await mediaOf(env, packId).deleteAll();
+      },
+    },
+    nearby: {
+      async announce(networkKey, room) {
+        await nearbyOf(env, networkKey).announce(room);
+      },
+      async list(networkKey) {
+        const stub = nearbyOf(env, networkKey);
+        const entries = await stub.entries();
+        const summaries = await Promise.all(entries.map((entry) => roomOf(env, entry.code).summary()));
+        const { rooms, gone } = pickNearby(entries, summaries);
+        if (gone.length > 0) await stub.forget(gone);
+        return rooms;
       },
     },
     rooms: {

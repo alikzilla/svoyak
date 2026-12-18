@@ -86,6 +86,7 @@ const PAYLOADS: Record<keyof ClientToServerEvents, Check | null> = {
     settings: optional(isSettingsPatch),
     localPacks: optional(arrayOf(localPack)),
     localMedia: optional(arrayOf(localMediaFile)),
+    mode: optional(oneOf('online', 'nearby')),
   }),
   'room:join': shape({ code: id, name: text(MAX_ID) }),
   'room:rejoin': shape({ code: id, token: id, role: oneOf('host', 'player', 'board') }),
