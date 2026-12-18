@@ -865,6 +865,34 @@ body:has(.ws) {
   }
 }
 
+/* Кусок рабочего места внутри игровой сцены: «Дополнительно» в мастере новой
+   игры. Шрифт и цвета стола ведущего, но без фона и высоты всей страницы —
+   класс `.ws` перекрасил бы сцену под собой. */
+@layer base {
+  .ws-embed {
+    background-color: var(--ws-bg);
+    color: var(--ws-fg);
+    font-family: var(--font-ws);
+    font-size: 1rem;
+    line-height: 1.5;
+    accent-color: var(--ws-accent);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .ws-embed :focus-visible {
+    outline: 2px solid var(--ws-accent);
+    outline-offset: 2px;
+  }
+
+  .ws-embed .num {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .ws-embed :where(div, section, header, ul, li, label, details) {
+    min-inline-size: 0;
+  }
+}
+
 /* Правовые страницы: длинный текст читается спокойнее с воздухом и ссылками. */
 @layer components {
   .legal {

@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS, MAX_MEDIA_BYTES, type ClientToServerEvents, type Result } from '@svoyak/shared';
+import { DEFAULT_SETTINGS, GAME_LIMITS, MAX_MEDIA_BYTES, MODIFIER_KINDS, type ClientToServerEvents, type Result } from '@svoyak/shared';
 
 /**
  * Проверка входящих сокет-пакетов до обработчиков. Типы на клиенте — обещание,
@@ -60,6 +60,15 @@ const localMediaFile: Field = (value) =>
   value['bytes'] >= 0 &&
   value['bytes'] <= MAX_MEDIA_BYTES;
 
+/** План модификаторов: число клеток в пределах лимита и только известные виды. */
+const modifierPlan: Field = (value) =>
+  isObject(value) &&
+  typeof value['perRound'] === 'number' &&
+  Number.isInteger(value['perRound']) &&
+  value['perRound'] >= GAME_LIMITS.modifiersPerRound[0] &&
+  value['perRound'] <= GAME_LIMITS.modifiersPerRound[1] &&
+  arrayOf(oneOf(...MODIFIER_KINDS))(value['kinds']);
+
 /** Частичные настройки комнаты: только известные ключи и только того же типа,
  *  что у значения по умолчанию. Числа — конечные и неотрицательные. */
 export const isSettingsPatch: Field = (value) => {
@@ -83,6 +92,7 @@ const PAYLOADS: Record<keyof ClientToServerEvents, Check | null> = {
     packId: optional(id),
     gameId: optional(id),
     recipe: optional(isObject),
+    modifiers: optional(modifierPlan),
     settings: optional(isSettingsPatch),
     localPacks: optional(arrayOf(localPack)),
     localMedia: optional(arrayOf(localMediaFile)),
