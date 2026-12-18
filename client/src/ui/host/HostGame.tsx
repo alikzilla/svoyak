@@ -30,6 +30,7 @@ import { Ticket } from './Ticket.js';
 import { useHostHotkeys } from './hotkeys.js';
 import { mediaProblem, type MediaProblem } from '../../local/mediaProblem.js';
 import { useFailedMedia, usePendingMedia } from '../../local/useUploads.js';
+import { AdSlot } from '../../ads/AdSlot.js';
 
 interface HostGameProps {
   view: HostView;
@@ -416,6 +417,7 @@ function Stage({ view }: { view: HostView }) {
             onClick={() => send('host:nextRound')}
           />
         </ActionRow>
+        <AdSlot placement="break" tone="ws" />
       </section>
     );
   }
@@ -432,6 +434,7 @@ function Stage({ view }: { view: HostView }) {
             Закрыть комнату и собрать новую игру
           </button>
         </ActionRow>
+        <AdSlot placement="break" tone="ws" />
       </section>
     );
   }

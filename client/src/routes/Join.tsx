@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import type { JoinRoomResult } from '@svoyak/shared';
 import { ask } from '../net/socket.js';
@@ -174,6 +174,17 @@ export default function Join() {
         >
           {busy ? 'заходим…' : 'Играть'}
         </DoodleButton>
+        <p className="font-body text-center text-xs font-bold opacity-75">
+          Входя в игру, вы принимаете{' '}
+          <Link to="/terms" className="underline underline-offset-2">
+            соглашение
+          </Link>{' '}
+          и{' '}
+          <Link to="/privacy" className="underline underline-offset-2">
+            политику конфиденциальности
+          </Link>
+          .
+        </p>
       </form>
     </div>
   );
