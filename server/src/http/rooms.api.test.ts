@@ -307,3 +307,42 @@ describe('заливка во временное пространство', () =
     expect((await put(world, url)).status).toBe(401);
   });
 });
+
+describe('модификаторы при создании комнаты', () => {
+  it('состав из мастера приносит свой план модификаторов', async () => {
+    const world = new World();
+    const pack = localPack('mods-1');
+    const { status, body } = await createRoom(world, {
+      packId: 'mods-1',
+      localPacks: [pack],
+      localMedia: [],
+      modifiers: { perRound: 2, kinds: ['jackpot', 'double'] },
+    });
+    expect(status).toBe(201);
+    const state = world.room(body.code)!;
+    expect(state.modifierPlan).toEqual({ perRound: 2, kinds: ['jackpot', 'double'] });
+    expect(Object.values(state.modifierCells).length).toBeGreaterThan(0);
+  });
+
+  it('без поля — как раньше, без модификаторов', async () => {
+    const world = new World();
+    const { body } = await createRoom(world, { packId: 'm-2', localPacks: [localPack('m-2')], localMedia: [] });
+    expect(world.room(body.code)!.modifierPlan).toEqual({ perRound: 0, kinds: [] });
+  });
+
+  it('кривой план отклоняется', async () => {
+    const world = new World();
+    const bad = await createRoom(world, {
+      packId: 'm-3',
+      localPacks: [localPack('m-3')],
+      modifiers: { perRound: 99, kinds: ['jackpot'] },
+    });
+    expect(bad.status).toBe(400);
+    const unknown = await createRoom(world, {
+      packId: 'm-3',
+      localPacks: [localPack('m-3')],
+      modifiers: { perRound: 1, kinds: ['телепортация'] },
+    });
+    expect(unknown.status).toBe(400);
+  });
+});

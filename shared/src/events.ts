@@ -1,5 +1,5 @@
 import type { Pack, PackSummary } from './pack.js';
-import type { Game, GameSummary } from './game.js';
+import type { Game, GameSummary, ModifierPlan } from './game.js';
 import type { GameRecipe, RecipeResolution } from './recipe.js';
 import type { RoomSettings } from './settings.js';
 import type { AnyView, Role } from './state.js';
@@ -32,6 +32,8 @@ export interface CreateRoomPayload {
   recipe?: GameRecipe;
   /** Сохранённая игра: сервер сам достанет из неё состав. */
   gameId?: string;
+  /** Модификаторы для пака или состава. У сохранённой игры свои — это поле не трогает их. */
+  modifiers?: ModifierPlan;
   settings?: Partial<RoomSettings>;
   /** Паки с устройства ведущего, целиком, с `src: "media/<файл>"`. Ищутся
    *  раньше облачных — и для `packId`, и для рецепта. */

@@ -432,6 +432,7 @@ async function createRoom(request: Request, ctx: Scope, origin: string): Promise
       ...(payload.packId !== undefined ? { packId: payload.packId } : {}),
       ...(payload.recipe !== undefined ? { recipe: payload.recipe } : {}),
       ...(payload.gameId !== undefined ? { gameId: payload.gameId } : {}),
+      ...(payload.modifiers !== undefined ? { modifiers: payload.modifiers } : {}),
     },
     extra,
   );

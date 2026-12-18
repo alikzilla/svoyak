@@ -86,6 +86,8 @@ export interface SetupRequest {
   packId?: string;
   recipe?: GameRecipe;
   gameId?: string;
+  /** Модификаторы для пака или состава; у сохранённой игры берутся её собственные. */
+  modifiers?: ModifierPlan;
 }
 
 /**
@@ -237,13 +239,13 @@ export class Library {
     }
     if (request.recipe) {
       const pack = this.resolveRecipe(request.recipe, lookup);
-      return typeof pack === 'string' ? pack : { pack, modifierPlan: EMPTY_MODIFIER_PLAN };
+      return typeof pack === 'string' ? pack : { pack, modifierPlan: request.modifiers ?? EMPTY_MODIFIER_PLAN };
     }
     if (request.packId !== undefined) {
       const pack = lookup(request.packId);
       if (!pack) return 'Пак не найден';
       const playable = validatePlayable(pack);
-      return typeof playable === 'string' ? playable : { pack: playable, modifierPlan: EMPTY_MODIFIER_PLAN };
+      return typeof playable === 'string' ? playable : { pack: playable, modifierPlan: request.modifiers ?? EMPTY_MODIFIER_PLAN };
     }
     return 'Не выбран ни пак, ни состав игры';
   }

@@ -22,12 +22,16 @@ export function useComposer(
   packs: PackSummary[],
   onRecipeChange: (recipe: GameRecipe | null) => void,
   loadPack: PackLoader,
+  /** С чего начать выбор. По умолчанию — первые три готовых пака. */
+  initialSelected?: string[],
 ) {
-  const [selected, setSelected] = useState<string[]>(() =>
-    packs
-      .filter((pack) => pack.playable)
-      .slice(0, 3)
-      .map((pack) => pack.id),
+  const [selected, setSelected] = useState<string[]>(
+    () =>
+      initialSelected ??
+      packs
+        .filter((pack) => pack.playable)
+        .slice(0, 3)
+        .map((pack) => pack.id),
   );
   const [rounds, setRounds] = useState(2);
   const [themesPerRound, setThemesPerRound] = useState(4);
@@ -115,6 +119,7 @@ export function useComposer(
 
   return {
     selected,
+    setSelected,
     togglePack,
     rounds,
     setRounds,
