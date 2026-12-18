@@ -4,7 +4,7 @@ import { createBrowserRouter, RouterProvider } from 'react-router-dom';
 import './design/fonts.js';
 import './index.css';
 import { RouteError } from './ui/RouteError.js';
-import { HostGate } from './ui/HostGate.js';
+import { AuthGate } from './ui/AuthGate.js';
 
 // Каждый экран — свой чанк: телефон игрока не качает редактор, перетаскивание
 // и стиль-гид, которые ему никогда не понадобятся.
@@ -17,11 +17,13 @@ const Editor = lazy(() => import('./routes/Editor.js'));
 const Games = lazy(() => import('./routes/Games.js'));
 const Style = lazy(() => import('./routes/Style.js'));
 const History = lazy(() => import('./routes/History.js'));
+const Login = lazy(() => import('./routes/Login.js'));
+const Account = lazy(() => import('./routes/Account.js'));
 
 /** Пока чанк экрана грузится, виден фон страницы — без мигающих заглушек. */
 const page = (screen: ReactNode): ReactNode => <Suspense fallback={null}>{screen}</Suspense>;
-/** Экран ведущего: на сайте в интернете — за паролем. */
-const hostPage = (screen: ReactNode): ReactNode => page(<HostGate>{screen}</HostGate>);
+/** Экран ведущего: только после входа в аккаунт. */
+const hostPage = (screen: ReactNode): ReactNode => page(<AuthGate>{screen}</AuthGate>);
 
 const router = createBrowserRouter([
   {
@@ -40,6 +42,8 @@ const router = createBrowserRouter([
       { path: '/games', element: hostPage(<Games />) },
       { path: '/style', element: page(<Style />) },
       { path: '/history', element: hostPage(<History />) },
+      { path: '/login', element: page(<Login />) },
+      { path: '/account', element: hostPage(<Account />) },
     ],
   },
 ]);

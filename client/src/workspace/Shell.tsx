@@ -1,6 +1,7 @@
 import '@fontsource-variable/onest';
 import type { ReactNode } from 'react';
 import { Link, NavLink } from 'react-router-dom';
+import { useSession } from '../account/session.js';
 import { ThemeMenu } from './ThemeMenu.js';
 
 const NAV = [
@@ -58,6 +59,7 @@ export function Shell({ children, aside, bar }: ShellProps) {
           )}
           <div className="ml-auto flex shrink-0 items-center gap-2">
             {aside}
+            <AccountChip />
             <ThemeMenu />
           </div>
         </div>
@@ -66,6 +68,30 @@ export function Shell({ children, aside, bar }: ShellProps) {
         {children}
       </main>
     </div>
+  );
+}
+
+/** Кто вошёл: ссылка на профиль, а гостю — на вход. */
+function AccountChip() {
+  const session = useSession();
+  if (session.status !== 'ready') return null;
+  if (!session.user) {
+    return (
+      <Link to="/login" className="ws-btn ws-btn-sm no-underline">
+        Войти
+      </Link>
+    );
+  }
+  const initial = session.user.name.trim().charAt(0).toUpperCase() || '?';
+  return (
+    <Link
+      to="/account"
+      title={`${session.user.name} — профиль`}
+      aria-label={`Профиль: ${session.user.name}`}
+      className="bg-ws-sunken text-ws-fg hover:bg-ws-line grid size-8 place-items-center rounded-full text-sm font-semibold no-underline transition-colors"
+    >
+      {initial}
+    </Link>
   );
 }
 

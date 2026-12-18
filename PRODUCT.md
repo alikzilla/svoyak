@@ -29,7 +29,7 @@ Run a home quiz evening in the «Своя игра» format, with the host in ch
 
 ## Operating Context
 
-- Played at home in one room, or remotely over a video call. The site lives on Cloudflare (Workers + Durable Objects); phones open the join link from a QR code or a six-digit code. The library and room creation sit behind a host password; players need no account.
+- Played at home in one room, or remotely over a video call. The site lives on Cloudflare (Workers + Durable Objects); phones open the join link from a QR code or a six-digit code. The library and room creation sit behind a host account (email and password, optionally Google); each host has their own library. Players need no account.
 - The host's laptop screen may be seen by guests. Answers on it stay hidden or deliberately revealed: the cheat sheet is collapsed by default.
 - The TV is viewed from across the room, so legibility at distance outranks density.
 - Guests talk out loud. Spoken answers, banter and the host's judgement are part of the game, and the app supports them rather than replacing them.

@@ -1,6 +1,8 @@
 import type { Pack, Result, RoomState } from '@svoyak/shared';
 import { CLOSE_ROOM_GONE } from '@svoyak/shared';
 import { handleApi, type ApiContext } from '../http/api.js';
+import { Accounts, LEGACY_LIBRARY } from '../accounts/Accounts.js';
+import { SESSION_COOKIE } from '../http/auth.js';
 import { Library } from '../library/Library.js';
 import { MemoryStore } from '../library/store.js';
 import { RoomHub, type ConnectionData, type HubConnection } from '../room/RoomHub.js';
@@ -193,7 +195,16 @@ export class World {
   /** Временные пространства, отданные комнате: код → пространства. */
   readonly tempSpaces = new Map<string, string[]>();
   private readonly rooms = new Map<string, RoomSlot>();
-  password: string | undefined;
+  /** Аккаунты сайта. */
+  readonly accounts = new Accounts(new MemoryStore());
+  /** Библиотеки других ведущих по ключу; `library` — общая старая (`this.library`). */
+  readonly libraries = new Map<string, Library>();
+  /** Старый пароль ведущего — для переноса старой библиотеки. */
+  legacyPassword: string | undefined;
+  /** Подставлять ли вход ведущего-по-умолчанию в запросы без куки. Тесты
+   *  входа выключают, чтобы видеть сайт глазами гостя. */
+  autoLogin = true;
+  private defaultCookie: Promise<string> | null = null;
 
   constructor(packs: Pack[] = []) {
     for (const pack of packs) this.library.savePack(pack);
@@ -239,25 +250,62 @@ export class World {
     return slot;
   }
 
-  api(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<Response> {
+  /** Библиотека по ключу аккаунта, как `libraryOf` в Cloudflare. */
+  libraryFor(key: string): Library {
+    if (key === LEGACY_LIBRARY) return this.library;
+    let library = this.libraries.get(key);
+    if (!library) {
+      library = new Library(new MemoryStore());
+      this.libraries.set(key, library);
+    }
+    return library;
+  }
+
+  /** Кука ведущего-по-умолчанию: он владеет старой библиотекой `this.library`. */
+  private hostCookie(): Promise<string> {
+    this.defaultCookie ??= (async () => {
+      const signed = await this.accounts.register({ email: 'host@svoyak.test', password: 'пароль-ведущего', name: 'Ведущий' });
+      if (typeof signed === 'string') throw new Error(signed);
+      this.accounts.claimLegacy(signed.user.id);
+      return `${SESSION_COOKIE}=${signed.token}`;
+    })();
+    return this.defaultCookie;
+  }
+
+  /** Запрос от ведущего-по-умолчанию, если в нём нет своей куки. */
+  async withLogin(request: Request): Promise<Request> {
+    if (!this.autoLogin || request.headers.has('cookie')) return request;
+    const headers = new Headers(request.headers);
+    headers.set('cookie', await this.hostCookie());
+    return new Request(request, { headers });
+  }
+
+  async api(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<Response> {
     const init: RequestInit = { method, headers: { ...headers } };
     if (body !== undefined) {
       init.body = JSON.stringify(body);
       (init.headers as Record<string, string>)['content-type'] = 'application/json';
     }
-    return handleApi(new Request(`http://svoyak.test${path}`, init), this.context()).then(
-      (response) => response ?? new Response('нет', { status: 404 }),
-    );
+    const request = await this.withLogin(new Request(`http://svoyak.test${path}`, init));
+    return (await handleApi(request, this.context())) ?? new Response('нет', { status: 404 });
   }
 
   /** Как глобальный `fetch`, только запрос уходит прямо в обработчик API. */
   fetch = async (url: string, init?: RequestInit): Promise<Response> =>
-    (await handleApi(new Request(url, init), this.context())) ?? new Response('нет', { status: 404 });
+    (await handleApi(await this.withLogin(new Request(url, init)), this.context())) ??
+    new Response('нет', { status: 404 });
+
+  /** Сеть для входа через Google в тестах. */
+  net: typeof fetch | undefined;
+  google: { clientId: string; clientSecret: string } | undefined;
 
   context(): ApiContext {
     return {
-      library: this.library,
-      password: this.password,
+      accounts: this.accounts,
+      libraryFor: (key) => this.libraryFor(key),
+      legacyPassword: this.legacyPassword,
+      google: this.google,
+      ...(this.net ? { fetch: this.net } : {}),
       media: {
         put: async (packId, fileName, type, body) => {
           const size = (await new Response(body).arrayBuffer()).byteLength;
@@ -288,7 +336,7 @@ export class World {
             const slot = this.slot(code);
             if (slot.hub.state) continue;
             const hostToken = crypto.randomUUID();
-            const { tempSpaces, ...rest } = room;
+            const { tempSpaces, libraryKey: _libraryKey, ...rest } = room;
             slot.hub.create({ ...rest, code, hostToken });
             if (tempSpaces) this.tempSpaces.set(code, tempSpaces);
             return { code, hostToken };

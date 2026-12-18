@@ -17,13 +17,23 @@ import type {
   StorageUsage,
   UploadTarget,
 } from '@svoyak/shared';
-import { GAME_LIMITS, MAX_MEDIA_BYTES, MEDIA_TYPES, MODIFIER_KINDS, mediaTypeInfo, validatePack } from '@svoyak/shared';
+import {
+  GAME_LIMITS,
+  MAX_MEDIA_BYTES,
+  MEDIA_TYPES,
+  MODIFIER_KINDS,
+  USER_STORAGE_BYTES,
+  mediaTypeInfo,
+  validatePack,
+  type SessionInfo,
+} from '@svoyak/shared';
+import { LEGACY_LIBRARY, type SignedIn, type Viewer } from '../accounts/Accounts.js';
 import { planModifierCells } from '../engine/modifiers.js';
 import { isValidPayload } from '../io/payloads.js';
 import { makeBlankPack } from '../packs/blank.js';
 import { isLocalFileName, placeUploads, placementKey, planSpaces, rewriteLocalPacks } from '../rooms/localMedia.js';
 import { isSafeId, type GameSetup, type SetupRequest } from '../library/Library.js';
-import { checkPassword, isHost, loginCookie, logoutCookie } from './auth.js';
+import { SESSION_COOKIE, checkPassword, clearCookie, readCookie, sessionCookie, shortCookie } from './auth.js';
 
 type Awaitable<T> = T | Promise<T>;
 
@@ -33,7 +43,10 @@ export interface LibraryPort {
   listPacks(): Awaitable<PackSummary[]>;
   getPack(id: string): Awaitable<Pack | null>;
   savePack(pack: Pack): Awaitable<void>;
-  deletePack(id: string): Awaitable<{ mediaFree: boolean }>;
+  /** `mediaSpace` — папка медиа пака, если она называется не как пак. */
+  deletePack(id: string, mediaSpace?: string): Awaitable<{ mediaFree: boolean }>;
+  /** Объём облака для этой библиотеки. */
+  setBudget(bytes: number): Awaitable<void>;
   compose(request: ComposeRequest): Awaitable<ComposeResponse>;
   getGame(id: string): Awaitable<Game | null>;
   listGames(): Awaitable<GameSummary[]>;
@@ -65,6 +78,8 @@ export interface MediaPort {
     fileName: string,
     type: string,
     body: ReadableStream<Uint8Array>,
+    /** Библиотека, в чьём журнале записано место: временное пространство вернёт его туда. */
+    libraryKey: string,
   ): Promise<{ bytes: number; previousBytes: number }>;
   /** Сколько байт лежит в пространстве. */
   totalBytes(spaceId: string): Promise<number>;
@@ -81,19 +96,57 @@ export interface NewRoomRequest {
   origin: string;
   /** Временные пространства медиа локальных паков: комната стирает их, когда закрывается. */
   tempSpaces?: string[];
+  /** Библиотека ведущего: туда комната запишет итог вечера. */
+  libraryKey: string;
 }
 
 export interface RoomsPort {
   create(room: NewRoomRequest): Promise<CreateRoomResult>;
 }
 
+export interface AccountsPort {
+  register(input: { email: unknown; password: unknown; name: unknown }): Awaitable<SignedIn | string>;
+  login(email: unknown, password: unknown): Awaitable<SignedIn | string>;
+  loginWithGoogle(profile: { sub: string; email: string; emailVerified: boolean; name: string }): Awaitable<SignedIn | string>;
+  viewer(token: string | null): Awaitable<Viewer | null>;
+  logout(token: string | null): Awaitable<void>;
+  legacyAvailable(): Awaitable<boolean>;
+  claimLegacy(userId: string): Awaitable<Viewer | string>;
+}
+
+export interface GoogleConfig {
+  clientId: string;
+  clientSecret: string;
+}
+
 export interface ApiContext {
-  library: LibraryPort;
+  accounts: AccountsPort;
+  /** Библиотека ведущего по ключу из его аккаунта. */
+  libraryFor(key: string): LibraryPort;
   media: MediaPort;
   rooms: RoomsPort;
-  /** Пароль ведущего; пусто — сайт открыт (локальный запуск). */
-  password: string | undefined;
+  /** Старый пароль ведущего: им хозяин забирает библиотеку, жившую до аккаунтов. */
+  legacyPassword: string | undefined;
+  /** Вход через Google; нет — кнопки не будет. */
+  google?: GoogleConfig | undefined;
+  /** Сеть для обмена кода Google на профиль; в тестах подменяется. */
+  fetch?: typeof fetch;
 }
+
+/** Контекст запроса вошедшего ведущего: его библиотека и папки медиа. */
+interface Scope extends ApiContext {
+  viewer: Viewer;
+  library: LibraryPort;
+  /** Папка медиа пака. У каждого ведущего свои: одинаковый id пака у двух
+   *  ведущих не делит файлы. Старая библиотека хранит медиа по id пака. */
+  spaceOf(packId: string): string;
+}
+
+export const mediaSpaceOf = (libraryKey: string, packId: string): string =>
+  libraryKey === LEGACY_LIBRARY ? packId : `${libraryKey}_${packId}`;
+
+/** Пак, перенесённый с ноутбука, должен оставить место под префикс ведущего в имени папки медиа. */
+const MAX_IMPORTED_ID = 80;
 
 const MAX_TITLE = 80;
 const megabytes = (bytes: number): number => Math.ceil(bytes / 1024 / 1024);
@@ -171,12 +224,10 @@ const titleFrom = (body: unknown, fallback: string): string => {
   return title === '' ? fallback : title;
 };
 
-/** Адреса, открытые без пароля: игрокам и общему экрану API не нужно вовсе. */
-const PUBLIC = new Set(['GET /api/health', 'GET /api/session', 'POST /api/login', 'POST /api/logout']);
-
 /**
- * Весь REST сайта: паки, игры, медиа, «Зал славы», создание комнат и вход
- * ведущего. Возвращает null, если адрес не из API.
+ * Весь REST сайта: аккаунты, паки, игры, медиа, «Зал славы» и создание комнат.
+ * Возвращает null, если адрес не из API. Игрокам и общему экрану API не нужно:
+ * они ходят в комнату по WebSocket.
  */
 export async function handleApi(request: Request, ctx: ApiContext): Promise<Response | null> {
   const url = new URL(request.url);
@@ -188,32 +239,33 @@ export async function handleApi(request: Request, ctx: ApiContext): Promise<Resp
 
   if (route === 'GET /api/health') return json(200, { ok: true });
 
-  if (route === 'GET /api/session') {
-    return json(200, { required: Boolean(ctx.password), authed: await isHost(request, ctx.password) });
+  if (parts[0] === 'auth' || route === 'GET /api/session') {
+    try {
+      return await authRoute(request, ctx, route, url, secure);
+    } catch (cause) {
+      console.error(`[api] ${route}:`, cause);
+      return error(500, 'Сервер не смог выполнить запрос');
+    }
   }
 
-  if (route === 'POST /api/login') {
-    const body = (await readJson(request)) as { password?: unknown } | null;
-    if (!ctx.password) return json(200, { ok: true });
-    if (!(await checkPassword(body?.password, ctx.password))) return error(401, 'Неверный пароль');
-    return json(200, { ok: true }, { 'set-cookie': await loginCookie(ctx.password, secure) });
-  }
-
-  if (route === 'POST /api/logout') return json(200, { ok: true }, { 'set-cookie': logoutCookie(secure) });
-
-  if (!PUBLIC.has(route) && !(await isHost(request, ctx.password))) {
-    return error(401, 'Нужен пароль ведущего');
-  }
+  const viewer = await ctx.accounts.viewer(readCookie(request, SESSION_COOKIE));
+  if (!viewer) return error(401, 'Войдите в аккаунт');
+  const scope: Scope = {
+    ...ctx,
+    viewer,
+    library: ctx.libraryFor(viewer.libraryKey),
+    spaceOf: (packId) => mediaSpaceOf(viewer.libraryKey, packId),
+  };
 
   const [section, id, sub] = parts;
-  const { library } = ctx;
+  const { library } = scope;
 
   try {
     if (section === 'rooms' && parts.length === 1 && method === 'POST') {
-      return await createRoom(request, ctx, url.origin);
+      return await createRoom(request, scope, url.origin);
     }
 
-    if (section === 'uploads') return await uploadsRoute(request, ctx, method, id, sub, parts.length);
+    if (section === 'uploads') return await uploadsRoute(request, scope, method, id, sub, parts.length);
 
     if (route === 'GET /api/storage') return json(200, await library.storageUsage());
 
@@ -231,11 +283,137 @@ export async function handleApi(request: Request, ctx: ApiContext): Promise<Resp
       }
     }
 
-    if (section === 'packs') return await packsRoute(request, ctx, method, id, sub);
-    if (section === 'games') return await gamesRoute(request, ctx, method, id, sub);
+    if (section === 'packs') return await packsRoute(request, scope, method, id, sub);
+    if (section === 'games') return await gamesRoute(request, scope, method, id, sub);
   } catch (cause) {
     console.error(`[api] ${route}:`, cause);
     return error(500, 'Сервер не смог выполнить запрос');
+  }
+
+  return error(404, 'Нет такого адреса');
+}
+
+const OAUTH_COOKIE = 'svoyak_oauth';
+const GOOGLE_AUTH = 'https://accounts.google.com/o/oauth2/v2/auth';
+const GOOGLE_TOKEN = 'https://oauth2.googleapis.com/token';
+const GOOGLE_USERINFO = 'https://openidconnect.googleapis.com/v1/userinfo';
+
+/** Куда вернуть после входа: только свой адрес, не `//чужой.сайт`. */
+const safeNext = (raw: string | null): string =>
+  raw && raw.startsWith('/') && !raw.startsWith('//') && !raw.startsWith('/\\') ? raw.slice(0, 300) : '/';
+
+const redirect = (location: string, cookies: string[] = []): Response => {
+  const headers = new Headers({ location, 'cache-control': 'no-store' });
+  for (const cookie of cookies) headers.append('set-cookie', cookie);
+  return new Response(null, { status: 302, headers });
+};
+
+/** Вход завершён: кука сессии и аккаунт в ответе. У нового ведущего — свой объём облака. */
+async function signedIn(ctx: ApiContext, signed: SignedIn, secure: boolean, status = 200): Promise<Response> {
+  if (signed.libraryKey !== LEGACY_LIBRARY) await ctx.libraryFor(signed.libraryKey).setBudget(USER_STORAGE_BYTES);
+  return json(status, { user: signed.user }, { 'set-cookie': sessionCookie(signed.token, secure) });
+}
+
+/** Регистрация, вход и выход. Открыто всем, кроме переноса старой библиотеки. */
+async function authRoute(request: Request, ctx: ApiContext, route: string, url: URL, secure: boolean): Promise<Response> {
+  const token = readCookie(request, SESSION_COOKIE);
+
+  // Запрос с чужого сайта не должен входить, выходить или регистрировать от имени гостя.
+  const origin = request.headers.get('origin');
+  if (request.method !== 'GET' && origin !== null && origin !== url.origin) return error(403, 'Запрос с чужого сайта');
+
+  if (route === 'GET /api/session') {
+    const viewer = await ctx.accounts.viewer(token);
+    const info: SessionInfo = {
+      user: viewer?.user ?? null,
+      google: Boolean(ctx.google),
+      legacyAvailable: Boolean(ctx.legacyPassword) && (await ctx.accounts.legacyAvailable()),
+    };
+    return json(200, info);
+  }
+
+  if (route === 'POST /api/auth/register') {
+    const body = (await readJson(request)) as Record<string, unknown> | null;
+    const result = await ctx.accounts.register({ email: body?.['email'], password: body?.['password'], name: body?.['name'] });
+    if (typeof result === 'string') return error(400, result);
+    return signedIn(ctx, result, secure, 201);
+  }
+
+  if (route === 'POST /api/auth/login') {
+    const body = (await readJson(request)) as Record<string, unknown> | null;
+    const result = await ctx.accounts.login(body?.['email'], body?.['password']);
+    if (typeof result === 'string') return error(401, result);
+    return signedIn(ctx, result, secure);
+  }
+
+  if (route === 'POST /api/auth/logout') {
+    await ctx.accounts.logout(token);
+    return json(200, { ok: true }, { 'set-cookie': clearCookie(SESSION_COOKIE, secure) });
+  }
+
+  if (route === 'POST /api/auth/claim-legacy') {
+    const viewer = await ctx.accounts.viewer(token);
+    if (!viewer) return error(401, 'Войдите в аккаунт');
+    const body = (await readJson(request)) as { password?: unknown } | null;
+    if (!ctx.legacyPassword || !(await ctx.accounts.legacyAvailable())) {
+      return error(409, 'Старой библиотеки нет или её уже забрали');
+    }
+    if (!(await checkPassword(body?.password, ctx.legacyPassword))) return error(401, 'Неверный пароль ведущего');
+    const result = await ctx.accounts.claimLegacy(viewer.user.id);
+    if (typeof result === 'string') return error(409, result);
+    return json(200, { user: result.user });
+  }
+
+  if (route === 'GET /api/auth/google') {
+    if (!ctx.google) return error(404, 'Вход через Google не настроен');
+    const state = crypto.randomUUID();
+    const next = safeNext(url.searchParams.get('next'));
+    const target = new URL(GOOGLE_AUTH);
+    target.searchParams.set('client_id', ctx.google.clientId);
+    target.searchParams.set('redirect_uri', `${url.origin}/api/auth/google/callback`);
+    target.searchParams.set('response_type', 'code');
+    target.searchParams.set('scope', 'openid email profile');
+    target.searchParams.set('state', state);
+    target.searchParams.set('prompt', 'select_account');
+    return redirect(target.toString(), [shortCookie(OAUTH_COOKIE, `${state}|${next}`, secure)]);
+  }
+
+  if (route === 'GET /api/auth/google/callback') {
+    if (!ctx.google) return error(404, 'Вход через Google не настроен');
+    const [expected, next] = (readCookie(request, OAUTH_COOKIE) ?? '').split('|');
+    const clear = clearCookie(OAUTH_COOKIE, secure).replace('Path=/', 'Path=/api/auth');
+    const fail = (reason: string) => redirect(`/login?error=${encodeURIComponent(reason)}`, [clear]);
+    const code = url.searchParams.get('code');
+    if (!expected || url.searchParams.get('state') !== expected) return fail('Вход через Google устарел, попробуйте ещё раз');
+    if (!code) return fail('Google не пустил: вход отменён');
+    const net = ctx.fetch ?? fetch;
+    const tokenResponse = await net(GOOGLE_TOKEN, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        code,
+        client_id: ctx.google.clientId,
+        client_secret: ctx.google.clientSecret,
+        redirect_uri: `${url.origin}/api/auth/google/callback`,
+        grant_type: 'authorization_code',
+      }),
+    });
+    if (!tokenResponse.ok) return fail('Google не подтвердил вход');
+    const { access_token: accessToken } = (await tokenResponse.json()) as { access_token?: string };
+    if (!accessToken) return fail('Google не подтвердил вход');
+    const profileResponse = await net(GOOGLE_USERINFO, { headers: { authorization: `Bearer ${accessToken}` } });
+    if (!profileResponse.ok) return fail('Не удалось получить профиль Google');
+    const profile = (await profileResponse.json()) as { sub?: string; email?: string; email_verified?: boolean; name?: string };
+    if (!profile.sub || !profile.email) return fail('Google не отдал почту');
+    const result = await ctx.accounts.loginWithGoogle({
+      sub: profile.sub,
+      email: profile.email,
+      emailVerified: profile.email_verified === true,
+      name: profile.name ?? '',
+    });
+    if (typeof result === 'string') return fail(result);
+    if (result.libraryKey !== LEGACY_LIBRARY) await ctx.libraryFor(result.libraryKey).setBudget(USER_STORAGE_BYTES);
+    return redirect(safeNext(next ?? null), [clear, sessionCookie(result.token, secure)]);
   }
 
   return error(404, 'Нет такого адреса');
@@ -259,7 +437,7 @@ function uploadableMedia(packs: Pack[], files: LocalMediaFile[]): LocalMediaFile
  * Новая комната. С локальными паками ещё и занимает временные пространства
  * под их медиа, переписывает ссылки на них и говорит ведущему, куда заливать.
  */
-async function createRoom(request: Request, ctx: ApiContext, origin: string): Promise<Response> {
+async function createRoom(request: Request, ctx: Scope, origin: string): Promise<Response> {
   const { library } = ctx;
   const body = await readJson(request);
   if (!isValidPayload('room:create', body)) return error(400, 'Сервер не понял запрос');
@@ -309,6 +487,7 @@ async function createRoom(request: Request, ctx: ApiContext, origin: string): Pr
       modifierPlan: setup.modifierPlan,
       origin,
       ...(local ? { tempSpaces } : {}),
+      libraryKey: ctx.viewer.libraryKey,
     });
   } catch (cause) {
     for (const spaceId of tempSpaces) await library.releaseSpace(spaceId);
@@ -320,7 +499,7 @@ async function createRoom(request: Request, ctx: ApiContext, origin: string): Pr
 /** Заливка медиа локальных паков во временные пространства комнаты. */
 async function uploadsRoute(
   request: Request,
-  ctx: ApiContext,
+  ctx: Scope,
   method: string,
   spaceId: string | undefined,
   rawName: string | undefined,
@@ -354,7 +533,7 @@ async function uploadsRoute(
   if (!request.body) return error(400, 'Файл не получен');
   let written: { bytes: number; previousBytes: number };
   try {
-    written = await ctx.media.put(spaceId, fileName, type, request.body);
+    written = await ctx.media.put(spaceId, fileName, type, request.body, ctx.viewer.libraryKey);
   } catch (cause) {
     return error(413, cause instanceof Error ? cause.message : 'Файл не принят');
   }
@@ -370,7 +549,7 @@ async function uploadsRoute(
 
 async function packsRoute(
   request: Request,
-  ctx: ApiContext,
+  ctx: Scope,
   method: string,
   id: string | undefined,
   sub: string | undefined,
@@ -394,7 +573,9 @@ async function packsRoute(
     const incoming =
       typeof body === 'object' && body !== null && 'pack' in body ? (body.pack as Pack) : null;
     if (!incoming || typeof incoming !== 'object') return error(400, 'Ожидается объект пака');
-    if (typeof incoming.id !== 'string' || !isSafeId(incoming.id)) return error(400, 'Некорректный идентификатор пака');
+    if (typeof incoming.id !== 'string' || !isSafeId(incoming.id) || incoming.id.length > MAX_IMPORTED_ID) {
+      return error(400, 'Некорректный идентификатор пака');
+    }
     if (!Array.isArray(incoming.rounds) || typeof incoming.final !== 'object' || incoming.final === null) {
       return error(400, 'Пак должен содержать раунды и финал');
     }
@@ -425,12 +606,12 @@ async function packsRoute(
     const fileName = `${crypto.randomUUID()}${info.extension}`;
     let written: number;
     try {
-      written = (await ctx.media.put(id, fileName, type, request.body)).bytes;
+      written = (await ctx.media.put(ctx.spaceOf(id), fileName, type, request.body, ctx.viewer.libraryKey)).bytes;
     } catch (cause) {
       return error(413, cause instanceof Error ? cause.message : 'Файл не принят');
     }
     await library.recordMedia(id, written);
-    const media: Media = { kind: info.kind, src: `/uploads/${id}/${fileName}` };
+    const media: Media = { kind: info.kind, src: `/uploads/${ctx.spaceOf(id)}/${fileName}` };
     return json(201, { media });
   }
 
@@ -458,9 +639,9 @@ async function packsRoute(
   }
 
   if (method === 'DELETE') {
-    const { mediaFree } = await library.deletePack(id);
+    const { mediaFree } = await library.deletePack(id, ctx.spaceOf(id));
     if (mediaFree) {
-      await ctx.media.deleteAll(id);
+      await ctx.media.deleteAll(ctx.spaceOf(id));
       await library.releaseSpace(id);
     }
     return json(200, { ok: true });
@@ -471,7 +652,7 @@ async function packsRoute(
 
 async function gamesRoute(
   request: Request,
-  ctx: ApiContext,
+  ctx: Scope,
   method: string,
   id: string | undefined,
   sub: string | undefined,

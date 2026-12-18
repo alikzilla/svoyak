@@ -97,7 +97,7 @@ describe('комната с локальными паками', () => {
         localMedia: [{ packId: 'local-1', file: 'a.jpg', bytes: 1000 }],
       }),
     });
-    const response = await handleApi(request, {
+    const response = await handleApi(await world.withLogin(request), {
       ...world.context(),
       rooms: {
         create: () => Promise.reject(new Error('нет кода')),
@@ -282,7 +282,7 @@ describe('заливка во временное пространство', () =
       headers: { 'content-type': 'image/jpeg' },
       body: new Uint8Array([1, 2, 3]),
     });
-    const response = await handleApi(request, context);
+    const response = await handleApi(await world.withLogin(request), context);
     expect(response?.status).toBe(410);
     expect(world.store.get('spaces', spaceId)).toBeNull();
     expect(world.mediaDeleted.filter((id) => id === spaceId)).toHaveLength(2);
@@ -301,9 +301,9 @@ describe('заливка во временное пространство', () =
     expect((await put(world, `/api/uploads/${spaceId}/x.exe`, 'application/x-msdownload')).status).toBe(415);
   });
 
-  it('без пароля ведущего не пускает', async () => {
+  it('без входа в аккаунт не пускает', async () => {
     const { world, url } = await setup();
-    world.password = 'секрет';
+    world.autoLogin = false;
     expect((await put(world, url)).status).toBe(401);
   });
 });

@@ -94,7 +94,10 @@ export class MediaObject extends DurableObject<Env> {
       .exec<{ value: string }>("SELECT value FROM meta WHERE key = 'spaceId'")
       .toArray()[0]?.value;
     if (!spaceId) return;
-    const library = libraryOf(this.env);
+    const libraryKey = this.sql
+      .exec<{ value: string }>("SELECT value FROM meta WHERE key = 'library'")
+      .toArray()[0]?.value;
+    const library = libraryOf(this.env, libraryKey ?? 'library');
     // Подстраховка: облачный пак с таким же именем не трогаем.
     if ((await library.getPack(spaceId)) !== null) return;
     await this.deleteAll();
@@ -102,13 +105,19 @@ export class MediaObject extends DurableObject<Env> {
   }
 
   /** Первая запись во временное пространство заводит будильник. */
-  private async armSelfDestruct(spaceId: string | null): Promise<void> {
+  private async armSelfDestruct(spaceId: string | null, libraryKey: string | null): Promise<void> {
     if (!spaceId?.startsWith(TEMP_PREFIX)) return;
     if ((await this.ctx.storage.getAlarm()) !== null) return;
     this.sql.exec(
       "INSERT INTO meta (key, value) VALUES ('spaceId', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
       spaceId,
     );
+    if (libraryKey) {
+      this.sql.exec(
+        "INSERT INTO meta (key, value) VALUES ('library', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        libraryKey,
+      );
+    }
     await this.ctx.storage.setAlarm(Date.now() + TEMP_SPACE_TTL_MS);
   }
 
@@ -169,7 +178,7 @@ export class MediaObject extends DurableObject<Env> {
     const previous =
       this.sql.exec<{ size: number }>('SELECT size FROM files WHERE name = ?', name).toArray()[0]?.size ?? 0;
     this.sql.exec('INSERT OR REPLACE INTO files (name, type, size, chunks) VALUES (?, ?, ?, ?)', name, type, size, index);
-    await this.armSelfDestruct(request.headers.get('x-space-id'));
+    await this.armSelfDestruct(request.headers.get('x-space-id'), request.headers.get('x-library'));
     return new Response(String(size), { status: 201, headers: { 'x-previous-bytes': String(previous) } });
   }
 

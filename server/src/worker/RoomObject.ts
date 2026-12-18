@@ -22,6 +22,8 @@ export interface CreateRoomRequest {
   origin: string;
   /** Временные пространства медиа локальных паков: стираются вместе с комнатой. */
   tempSpaces?: string[];
+  /** Библиотека ведущего: итог вечера и место в облаке — её. */
+  libraryKey: string;
 }
 
 interface UndoRow {
@@ -72,8 +74,8 @@ export class RoomObject extends DurableObject<Env> {
 
     this.hub = new RoomHub({
       connections: () => this.openSockets().map((ws) => this.wrap(ws)),
-      resolveRecipe: (recipe: GameRecipe) => libraryOf(this.env).resolveRecipe(recipe) as Promise<Pack | string>,
-      saveResult: (result: GameResult) => libraryOf(this.env).saveResult(result),
+      resolveRecipe: (recipe: GameRecipe) => this.library().resolveRecipe(recipe) as Promise<Pack | string>,
+      saveResult: (result: GameResult) => this.library().saveResult(result),
       save: (snapshot) => this.save(snapshot),
       erase: () => this.erase(),
       scheduler: {
@@ -92,6 +94,7 @@ export class RoomObject extends DurableObject<Env> {
     this.erase();
     this.origin = request.origin;
     this.setMeta('origin', request.origin);
+    this.setMeta('library', request.libraryKey);
     if (request.tempSpaces && request.tempSpaces.length > 0) {
       this.setMeta('tempSpaces', JSON.stringify(request.tempSpaces));
     }
@@ -273,15 +276,22 @@ export class RoomObject extends DurableObject<Env> {
       return;
     }
     if (!Array.isArray(spaces)) return;
+    // Заглушку берём сейчас: `erase` сразу после этого стирает meta с ключом библиотеки.
+    const library = this.library();
     for (const id of spaces) {
       if (typeof id !== 'string') continue;
       this.ctx.waitUntil(
         (async () => {
           await mediaOf(this.env, id).deleteAll();
-          await libraryOf(this.env).releaseSpace(id);
+          await library.releaseSpace(id);
         })().catch((cause: unknown) => console.error(`[room] уборка ${id}:`, cause)),
       );
     }
+  }
+
+  /** Библиотека ведущего, создавшего комнату. Старые комнаты — из общей. */
+  private library() {
+    return libraryOf(this.env, this.getMeta('library') ?? 'library');
   }
 
   private expired(): boolean {
