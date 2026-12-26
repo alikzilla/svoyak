@@ -144,10 +144,12 @@ export function HostGame({ view, connected }: HostGameProps) {
       )}
 
       <div className="grid items-start gap-6 xl:grid-cols-[minmax(26rem,5fr)_minmax(0,6fr)]">
-        <div className="grid min-w-0 gap-6">
+        {/* На планшете колонка одна: табло нужнее списка игроков, поэтому порядок —
+            вопрос, табло, игроки, шпаргалка. Клетку выбирают без прокрутки. */}
+        <div className="grid min-w-0 gap-6 max-xl:contents">
           <Stage view={view} />
 
-          <section className="ws-card">
+          <section className="ws-card max-xl:order-1">
             <header className="ws-card-head">
               <h2 className="ws-card-title">Игроки</h2>
               <span className="text-ws-faint text-[0.8125rem]">счёт можно поправить вручную</span>
@@ -163,7 +165,7 @@ export function HostGame({ view, connected }: HostGameProps) {
           </section>
         </div>
 
-        <div className="grid min-w-0 gap-6 xl:sticky xl:top-20">
+        <div className="grid min-w-0 gap-6 max-xl:contents xl:sticky xl:top-20">
           {view.phase === 'results' ? (
             <section className="ws-card">
               <header className="ws-card-head">
@@ -222,7 +224,9 @@ export function HostGame({ view, connected }: HostGameProps) {
                   />
                 </div>
               </section>
-              <CheatSheet themes={view.cheatSheet} />
+              <div className="min-w-0 max-xl:order-2">
+                <CheatSheet themes={view.cheatSheet} />
+              </div>
             </>
           )}
         </div>
