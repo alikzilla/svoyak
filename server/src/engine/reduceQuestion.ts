@@ -73,8 +73,14 @@ export function markPlayed(
   );
 }
 
+/** Фазы, в которых ведущий судит ответ. */
+const JUDGING_PHASES: ReadonlySet<RoomState['phase']> = new Set(['answering', 'cat_answer', 'auction_answer']);
+
 /** Вердикт ведущего: счёт, право хода и что делать с кнопкой дальше. */
 export function judge(state: RoomState, verdict: 'correct' | 'wrong', at: number): ReduceResult {
+  // У кота и аукциона отвечающий известен до закрытия вопроса, поэтому второе
+  // нажатие «Верно» на сцене с ответом начислило бы очки ещё раз.
+  if (!JUDGING_PHASES.has(state.phase)) return reject(state, 'Сейчас никто не отвечает');
   const active = state.active;
   const playerId = state.buzz.answeringPlayerId ?? active?.soloPlayerId ?? null;
   if (!active || !playerId) return reject(state, 'Сейчас никто не отвечает');
