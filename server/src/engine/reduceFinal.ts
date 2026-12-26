@@ -55,6 +55,28 @@ export function onFinalRemoveTheme(state: RoomState, action: ActionOf<'FINAL_REM
   };
 }
 
+/** Ведущий пропускает ход того, кто отвалился: иначе финал ждал бы его вечно.
+ *  Ход получает ближайший по кругу игрок на связи, а если таких нет — просто следующий. */
+export function skipRemovalTurn(state: RoomState, final: FinalState, at: number): ReduceResult {
+  const skipped = final.removalTurnPlayerId;
+  if (skipped === null) return reject(state, 'Сейчас темы не убирают');
+  let turn = nextRemovalTurn(state, final, skipped);
+  for (let step = 1; step < final.participantIds.length; step += 1) {
+    if (turn === null || findPlayer(state, turn)?.connected) break;
+    turn = nextRemovalTurn(state, final, turn);
+  }
+  // Круг замкнулся на пропущенном: на связи никого, и ход просто идёт дальше.
+  if (turn === skipped) turn = nextRemovalTurn(state, final, skipped);
+  return {
+    state: {
+      ...state,
+      final: { ...final, removalTurnPlayerId: turn },
+      log: log(state, at, `${findPlayer(state, skipped)?.name ?? '—'} пропускает ход`),
+    },
+    effects: [{ type: 'persist' }],
+  };
+}
+
 export function onFinalBet(state: RoomState, action: ActionOf<'FINAL_BET'>): ReduceResult {
   const final = state.final;
   if (state.phase !== 'final_bets' || !final) return reject(state, 'Сейчас не время ставок');

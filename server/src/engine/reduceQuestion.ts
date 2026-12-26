@@ -10,7 +10,7 @@ import { MIN_BET } from './final.js';
 import type { ReduceResult, ActionOf } from './reduceCommon.js';
 import { reject, log, nameOf } from './reduceCommon.js';
 import { modifierEffects, closeOrContinueAuction } from './reduceSpecials.js';
-import { startFinalReveal } from './reduceFinal.js';
+import { startFinalReveal, skipRemovalTurn } from './reduceFinal.js';
 
 /** Сколько добавляет кнопка «дать ещё время». */
 export const EXTRA_TIME_MS = 5000;
@@ -73,8 +73,14 @@ export function markPlayed(
   );
 }
 
+/** Фазы, в которых ведущий судит ответ. */
+const JUDGING_PHASES: ReadonlySet<RoomState['phase']> = new Set(['answering', 'cat_answer', 'auction_answer']);
+
 /** Вердикт ведущего: счёт, право хода и что делать с кнопкой дальше. */
 export function judge(state: RoomState, verdict: 'correct' | 'wrong', at: number): ReduceResult {
+  // У кота и аукциона отвечающий известен до закрытия вопроса, поэтому второе
+  // нажатие «Верно» на сцене с ответом начислило бы очки ещё раз.
+  if (!JUDGING_PHASES.has(state.phase)) return reject(state, 'Сейчас никто не отвечает');
   const active = state.active;
   const playerId = state.buzz.answeringPlayerId ?? active?.soloPlayerId ?? null;
   if (!active || !playerId) return reject(state, 'Сейчас никто не отвечает');
@@ -396,6 +402,7 @@ export function onContinue(state: RoomState, action: ActionOf<'CONTINUE'>): Redu
     };
   }
   const final = state.final;
+  if (state.phase === 'final_theme_removal' && final) return skipRemovalTurn(state, final, action.at);
   if (state.phase === 'final_bets' && final) {
     // Кто не успел поставить — ставит минимум: игра не должна вставать из-за отвалившегося.
     const bets = { ...final.bets };
@@ -431,6 +438,9 @@ export function onOpenBuzzer(state: RoomState, action: ActionOf<'OPEN_BUZZER'>):
 export function onBuzz(state: RoomState, action: ActionOf<'BUZZ'>): ReduceResult {
   const player = findPlayer(state, action.playerId);
   if (!player) return reject(state, 'Игрок не найден');
+
+  // На паузе кнопки не работают: ни ответа, ни фальстарта.
+  if (state.paused) return { state, effects: [] };
 
   // Нажатие до открытия кнопки: блокируем нажавшего прямо сейчас. Пока
   // блокировка идёт, лишние тычки не считаем — иначе долбёжка продлевала бы

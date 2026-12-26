@@ -752,6 +752,47 @@ describe('пауза на чтение', () => {
   }, 10_000);
 });
 
+describe('пауза во время вопроса', () => {
+  it('кнопка гаснет, таймер ждёт даже после вердикта на паузе, а потом всё идёт дальше', async () => {
+    const host = await connect();
+    const created = await emit<'room:create', { code: string; hostToken: string }>(host, 'room:create', {
+      packId: 'demo-classic',
+      settings: { announceMs: 0, readingMs: 0, buzzReopenMinMs: 300, buzzOpenMs: 300 },
+    });
+    if (!created.ok) throw new Error('комната не создалась');
+    const code = created.data.code;
+    const [first, second] = [await connect(), await connect()];
+    await emit(first, 'room:join', { code, name: 'Алма' });
+    await emit(second, 'room:join', { code, name: 'Боря' });
+    await emit(host, 'host:startGame');
+    await emit(host, 'host:continue');
+    await emit(host, 'host:pickQuestion', { themeId: 'r1-kino', questionId: 'r1-kino-q1' });
+    const answering = viewWhere<PlayerView>(first, (view) => view.phase === 'answering');
+    await emit(first, 'player:buzz', { reactionMs: 50 });
+    await answering;
+
+    await emit(host, 'host:pause', { paused: true });
+    const reopened = viewWhere<PlayerView>(second, (view) => view.phase === 'buzzer_open');
+    await emit(host, 'host:judge', { verdict: 'wrong' });
+    expect((await reopened).prompt).toMatchObject({ kind: 'buzz', open: false });
+
+    // Дольше бюджета на нажатие: без заморозки вопрос успел бы сгореть.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await emit(second, 'player:buzz', { reactionMs: 50 });
+    expect(world.room(code)?.phase).toBe('buzzer_open');
+    expect(world.room(code)?.buzz.candidates).toEqual([]);
+
+    const lit = viewWhere<PlayerView>(second, (view) => view.prompt.kind === 'buzz' && view.prompt.open);
+    await emit(host, 'host:pause', { paused: false });
+    await lit;
+    const mine = viewWhere<PlayerView>(second, (view) => view.phase === 'answering');
+    await emit(second, 'player:buzz', { reactionMs: 50 });
+    expect((await mine).players.find((player) => player.isAnswering)?.name).toBe('Боря');
+
+    for (const client of [host, first, second]) client.disconnect();
+  }, 10_000);
+});
+
 describe('честная кнопка при разном интернете', () => {
   const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 

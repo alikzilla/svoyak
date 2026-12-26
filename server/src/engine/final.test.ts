@@ -205,3 +205,37 @@ describe('вскрытие и результаты', () => {
     expect(state.final?.bets['p2']).toBe(1000);
   });
 });
+
+describe('отвалившийся игрок при вычёркивании тем', () => {
+  const skip = (state: RoomState) => reduce(state, { type: 'CONTINUE', at: T0 + 50 });
+  const drop = (state: RoomState, playerId: string): RoomState =>
+    reduce(state, { type: 'PLAYER_DISCONNECT', playerId }).state;
+
+  it('ведущий пропускает ход, и тему убирает следующий', () => {
+    const state = skip(drop(enterFinal(), 'p1')).state;
+    expect(state.phase).toBe('final_theme_removal');
+    expect(state.final?.removalTurnPlayerId).toBe('p3');
+  });
+
+  it('ход не достаётся тому, кого тоже нет на связи', () => {
+    const state = skip(drop(drop(enterFinal(), 'p1'), 'p3')).state;
+    expect(state.final?.removalTurnPlayerId).toBe('p2');
+  });
+
+  it('если на связи никого, ход просто идёт по кругу', () => {
+    const state = skip(drop(drop(drop(enterFinal(), 'p1'), 'p2'), 'p3')).state;
+    expect(state.final?.removalTurnPlayerId).toBe('p3');
+  });
+
+  it('удалённый игрок выбывает из финала, а его ход уходит дальше', () => {
+    const state = reduce(enterFinal(), { type: 'PLAYER_KICK', playerId: 'p1' }).state;
+    expect(state.final?.participantIds).not.toContain('p1');
+    expect(state.final?.removalTurnPlayerId).toBe('p3');
+    expect(removeUntilOne(state).phase).toBe('final_bets');
+  });
+
+  it('если удалить последнего участника, игра идёт к результатам', () => {
+    const alone = enterFinal(beforeFinal([500, 0, 0]));
+    expect(reduce(alone, { type: 'PLAYER_KICK', playerId: 'p1' }).state.phase).toBe('results');
+  });
+});

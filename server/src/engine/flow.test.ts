@@ -193,10 +193,10 @@ describe('конец раунда', () => {
 describe('пауза', () => {
   it('ставится и снимается, не меняя фазу', () => {
     let state = withOpenQuestion();
-    state = reduce(state, { type: 'PAUSE', paused: true }).state;
+    state = reduce(state, { type: 'PAUSE', paused: true, at: 9000 }).state;
     expect(state.paused).toBe(true);
     expect(state.phase).toBe('reading');
-    state = reduce(state, { type: 'PAUSE', paused: false }).state;
+    state = reduce(state, { type: 'PAUSE', paused: false, at: 9500 }).state;
     expect(state.paused).toBe(false);
   });
 });

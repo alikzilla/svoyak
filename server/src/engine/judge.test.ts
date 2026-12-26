@@ -302,3 +302,33 @@ describe('сцена с ответом', () => {
     });
   });
 });
+
+describe('второй вердикт подряд', () => {
+  /** Вопрос играет один Петя, как у кота в мешке и на аукционе. */
+  function solo(phase: 'cat_answer' | 'auction_answer'): RoomState {
+    const state = answering();
+    return {
+      ...state,
+      phase,
+      active: { ...state.active!, soloPlayerId: 'p2' },
+      buzz: { ...state.buzz, answeringPlayerId: null },
+    };
+  }
+
+  for (const phase of ['cat_answer', 'auction_answer'] as const) {
+    it(`двойное «Верно» не удваивает очки: ${phase}`, () => {
+      const once = reduce(solo(phase), { type: 'JUDGE', verdict: 'correct', at: T0 + 5000 }).state;
+      const twice = reduce(once, { type: 'JUDGE', verdict: 'correct', at: T0 + 5100 });
+      expect(score(once, 'p2')).toBe(300);
+      expect(twice.error).toBeDefined();
+      expect(score(twice.state, 'p2')).toBe(300);
+    });
+
+    it(`двойное «Неверно» не удваивает штраф: ${phase}`, () => {
+      const once = reduce(solo(phase), { type: 'JUDGE', verdict: 'wrong', at: T0 + 5000 }).state;
+      const twice = reduce(once, { type: 'JUDGE', verdict: 'wrong', at: T0 + 5100 });
+      expect(score(once, 'p2')).toBe(-300);
+      expect(score(twice.state, 'p2')).toBe(-300);
+    });
+  }
+});

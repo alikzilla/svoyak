@@ -253,3 +253,37 @@ describe('окно сбора нажатий', () => {
     expect(result.state.controlPlayerId).toBe('p1');
   });
 });
+
+describe('пауза', () => {
+  const pause = (state: RoomState, paused: boolean, at: number): RoomState =>
+    reduce(state, { type: 'PAUSE', paused, at }).state;
+
+  it('нажатие на паузе не засчитывается', () => {
+    const state = buzz(pause(openState(), true, T0 + 3200), 'p1', T0 + 3300, T0 + 3300).state;
+    expect(state.buzz.candidates).toEqual([]);
+  });
+
+  it('нажатие на паузе до открытия кнопки — не фальстарт', () => {
+    const state = buzz(pause(readingState(), true, T0 + 100), 'p1', T0 + 200, T0 + 200).state;
+    expect(state.buzz.lockedUntil).toEqual({});
+  });
+
+  it('после паузы кнопка снова работает', () => {
+    const resumed = pause(pause(openState(), true, T0 + 3200), false, T0 + 60_000);
+    const state = buzz(resumed, 'p1', T0 + 60_300, T0 + 60_300).state;
+    expect(state.buzz.candidates.map((candidate) => candidate.playerId)).toEqual(['p1']);
+  });
+
+  it('реакция считается от конца паузы, а бюджет времени сдвигается на её длину', () => {
+    const open = openState();
+    const closesAt = open.buzz.closesAt!;
+    // Таймер ведёт RoomRuntime; здесь он такой, каким его оставляет пауза на 200-й мс.
+    const paused: RoomState = {
+      ...pause(open, true, T0 + 3200),
+      timer: { kind: 'buzz', endsAt: closesAt, totalMs: 8000, remainingMs: closesAt - (T0 + 3200) },
+    };
+    const resumed = pause(paused, false, T0 + 63_200);
+    expect(resumed.buzz.openedAt).toBe(T0 + 63_200);
+    expect(resumed.buzz.closesAt).toBe(closesAt + 60_000);
+  });
+});

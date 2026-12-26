@@ -437,7 +437,7 @@ export class RoomHub {
       }),
       'host:judge': () => ({ type: 'JUDGE', verdict: payload['verdict'] as 'correct' | 'wrong', at }),
       'host:setControl': () => ({ type: 'SET_CONTROL', playerId: String(payload['playerId']) }),
-      'host:pause': () => ({ type: 'PAUSE', paused: payload['paused'] === true }),
+      'host:pause': () => ({ type: 'PAUSE', paused: payload['paused'] === true, at }),
       'host:finalJudge': () => ({ type: 'FINAL_JUDGE', correct: payload['correct'] === true, at }),
       'host:adjustScore': () => ({
         type: 'SET_SCORE',

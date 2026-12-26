@@ -212,11 +212,13 @@ export class RoomRuntime {
     this.clearTimer();
     this.pendingExpire = onExpire;
     const endsAt = this.now() + durationMs;
+    // Ведущий может судить и на паузе: новый таймер тогда ждёт её конца вместе со всеми.
+    const paused = this.current.paused;
     this.current = {
       ...this.current,
-      timer: { kind, endsAt, totalMs: durationMs, remainingMs: null },
+      timer: { kind, endsAt, totalMs: durationMs, remainingMs: paused ? durationMs : null },
     };
-    this.scheduler.set(endsAt);
+    if (!paused) this.scheduler.set(endsAt);
   }
 
   private clearTimer(): void {
@@ -241,6 +243,9 @@ export class RoomRuntime {
     const onExpire = this.pendingExpire;
     if (!timer || timer.remainingMs === null || !onExpire) return;
     const endsAt = this.now() + timer.remainingMs;
+    // Метка в отложенном действии тоже сдвигается: иначе кнопка после паузы
+    // открылась бы «в прошлом» и съела время на ответ.
+    if ('at' in onExpire) this.pendingExpire = { ...onExpire, at: onExpire.at + (endsAt - timer.endsAt) };
     this.current = {
       ...this.current,
       timer: { ...timer, endsAt, remainingMs: null },

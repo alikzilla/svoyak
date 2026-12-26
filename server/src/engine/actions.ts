@@ -18,7 +18,7 @@ export type GameAction =
   | { type: 'CONTINUE'; at: number }
   | { type: 'NEXT_ROUND'; at: number }
   | { type: 'SET_CONTROL'; playerId: string }
-  | { type: 'PAUSE'; paused: boolean }
+  | { type: 'PAUSE'; paused: boolean; at: number }
   | { type: 'TIMER_EXPIRED'; kind: TimerKind; at: number }
   | { type: 'OPEN_BUZZER'; at: number }
   | {
