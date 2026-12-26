@@ -10,7 +10,7 @@ import { MIN_BET } from './final.js';
 import type { ReduceResult, ActionOf } from './reduceCommon.js';
 import { reject, log, nameOf } from './reduceCommon.js';
 import { modifierEffects, closeOrContinueAuction } from './reduceSpecials.js';
-import { startFinalReveal } from './reduceFinal.js';
+import { startFinalReveal, skipRemovalTurn } from './reduceFinal.js';
 
 /** Сколько добавляет кнопка «дать ещё время». */
 export const EXTRA_TIME_MS = 5000;
@@ -402,6 +402,7 @@ export function onContinue(state: RoomState, action: ActionOf<'CONTINUE'>): Redu
     };
   }
   const final = state.final;
+  if (state.phase === 'final_theme_removal' && final) return skipRemovalTurn(state, final, action.at);
   if (state.phase === 'final_bets' && final) {
     // Кто не успел поставить — ставит минимум: игра не должна вставать из-за отвалившегося.
     const bets = { ...final.bets };

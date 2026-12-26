@@ -58,6 +58,13 @@ export function FinalHost({ view, onJudge, onForce }: FinalHostProps) {
           <p className="text-ws-soft text-sm">
             Игроки по очереди вычёркивают темы на телефонах, пока не останется одна.
           </p>
+          {final.participantIds.length > 1 && (
+            <div>
+              <button type="button" onClick={onForce} className="ws-btn">
+                Пропустить ход
+              </button>
+            </div>
+          )}
         </section>
       ) : (
         <Ticket

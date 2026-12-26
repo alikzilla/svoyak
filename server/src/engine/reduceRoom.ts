@@ -2,6 +2,7 @@
 import type { RoomState } from '@svoyak/shared';
 import { findByName, findByToken, findPlayer, updatePlayer } from './players.js';
 import { advanceRound, gameIntroTimer, roundIntroTimer } from './flow.js';
+import { nextRemovalTurn } from './final.js';
 import { buildBoard } from './board.js';
 import type { ReduceResult, ActionOf } from './reduceCommon.js';
 import { reject, log } from './reduceCommon.js';
@@ -83,12 +84,32 @@ export function onPlayerDisconnect(state: RoomState, action: ActionOf<'PLAYER_DI
   };
 }
 
+/** Удалённый игрок больше не убирает темы финала: если был его ход, ход уходит
+ *  дальше. После начала ставок состав не трогаем — отставших ведущий не ждёт сам. */
+function withoutFinalist(state: RoomState, playerId: string): RoomState {
+  const final = state.final;
+  if (state.phase !== 'final_theme_removal' || !final?.participantIds.includes(playerId)) return state;
+  const participantIds = final.participantIds.filter((id) => id !== playerId);
+  if (participantIds.length === 0) return { ...state, phase: 'results' };
+  return {
+    ...state,
+    final: {
+      ...final,
+      participantIds,
+      removalTurnPlayerId:
+        final.removalTurnPlayerId === playerId
+          ? nextRemovalTurn(state, final, playerId)
+          : final.removalTurnPlayerId,
+    },
+  };
+}
+
 export function onPlayerKick(state: RoomState, action: ActionOf<'PLAYER_KICK'>): ReduceResult {
   const player = findPlayer(state, action.playerId);
   if (!player) return reject(state, 'Игрок не найден');
   return {
     state: {
-      ...state,
+      ...withoutFinalist(state, action.playerId),
       players: state.players.filter((candidate) => candidate.id !== action.playerId),
       controlPlayerId: state.controlPlayerId === action.playerId ? null : state.controlPlayerId,
       log: log(state, Date.now(), `${player.name} удалён из игры`),
