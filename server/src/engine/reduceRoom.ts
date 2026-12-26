@@ -193,10 +193,23 @@ export function onSetControl(state: RoomState, action: ActionOf<'SET_CONTROL'>):
   };
 }
 
+/** После паузы открытая кнопка загорается заново: реакцию считаем от этого
+ *  момента, а бюджет времени сдвигаем на длину паузы. */
+function resumeBuzz(state: RoomState, at: number): RoomState['buzz'] {
+  const { buzz, timer } = state;
+  if (state.phase !== 'buzzer_open' || !timer || timer.remainingMs === null) return buzz;
+  const pausedAt = timer.endsAt - timer.remainingMs;
+  return {
+    ...buzz,
+    openedAt: at,
+    closesAt: buzz.closesAt === null ? null : buzz.closesAt + (at - pausedAt),
+  };
+}
+
 export function onPause(state: RoomState, action: ActionOf<'PAUSE'>): ReduceResult {
   if (state.paused === action.paused) return { state, effects: [] };
   return {
-    state: { ...state, paused: action.paused },
+    state: { ...state, paused: action.paused, buzz: action.paused ? state.buzz : resumeBuzz(state, action.at) },
     effects: [
       action.paused ? { type: 'pauseTimer' } : { type: 'resumeTimer' },
       { type: 'persist' },

@@ -438,6 +438,9 @@ export function onBuzz(state: RoomState, action: ActionOf<'BUZZ'>): ReduceResult
   const player = findPlayer(state, action.playerId);
   if (!player) return reject(state, 'Игрок не найден');
 
+  // На паузе кнопки не работают: ни ответа, ни фальстарта.
+  if (state.paused) return { state, effects: [] };
+
   // Нажатие до открытия кнопки: блокируем нажавшего прямо сейчас. Пока
   // блокировка идёт, лишние тычки не считаем — иначе долбёжка продлевала бы
   // наказание и сыпала уведомлениями.

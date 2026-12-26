@@ -278,7 +278,9 @@ function projectPrompt(state: RoomState, playerId: string, now: number): PlayerP
       const lockedUntil = state.buzz.lockedUntil[playerId] ?? null;
       return {
         kind: 'buzz',
-        open: state.phase === 'buzzer_open' && state.buzz.answeringPlayerId === null,
+        // На паузе кнопка гаснет, а после неё загорается заново: реакцию телефон
+        // считает от этого момента, и минуты паузы в неё не попадают.
+        open: state.phase === 'buzzer_open' && state.buzz.answeringPlayerId === null && !state.paused,
         lockedUntil: lockedUntil !== null && lockedUntil > now ? lockedUntil : null,
       };
     }
