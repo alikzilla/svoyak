@@ -10,6 +10,7 @@ import { UploadProgress } from '../ui/host/UploadProgress.js';
 import { useUploads, useUploadsState } from '../local/useUploads.js';
 import { useStoredSession } from '../net/session.js';
 import { useHostRoom } from '../net/useRoom.js';
+import { useWakeLock } from '../net/wakeLock.js';
 import { QrCode } from '../ui/QrCode.js';
 import { PlayerLedger } from '../ui/PlayerLedger.js';
 import { HostGame } from '../ui/host/HostGame.js';
@@ -20,6 +21,8 @@ import { ConfirmDelete, ConnectionStatus, Notice, SoundButton } from '../workspa
 
 export default function Host() {
   const { view, connected, closed } = useHostRoom();
+  // Ведущий с планшетом подолгу слушает ответы и не трогает экран.
+  useWakeLock();
   // Заливка медиа паков с устройства живёт дольше экрана: докачка после
   // перезагрузки, остановка — только с закрытием комнаты.
   useUploads(view?.code ?? null, closed !== null);
