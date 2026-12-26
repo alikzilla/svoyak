@@ -22,6 +22,7 @@ import { DoodleField } from '../design/Doodles.js';
 import { RoughFrame } from '../design/rough.js';
 import { ReactionLayer } from '../ui/ReactionLayer.js';
 import { RulesDeck } from '../ui/RulesDeck.js';
+import { ActivationGate } from '../ui/ActivationGate.js';
 import { BuzzCountdown } from '../ui/BuzzCountdown.js';
 
 export default function Board() {
@@ -109,6 +110,8 @@ export default function Board() {
       }}
       transition={{ duration: 0.8 }}
     >
+      {/* Табло открывают по ссылке и больше не трогают: без нажатия браузер молчит весь вечер. */}
+      <ActivationGate />
       <DoodleField density="light" night />
 
       {view.phase === 'lobby' ? (
